@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="theme-color" content="#2563eb" />
+  <title>FileTools PWA — Kompres & Konversi Gambar</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <header>
+    <h1>FileTools PWA</h1>
+    <p>Kompres & Konversi Gambar 100% Offline di Browser</p>
+  </header>
+
+  <main class="container">
+    <!-- Area Drag & Drop -->
+    <div id="drop-zone" class="drop-zone">
+      <p>Tarik & lepas gambar di sini, atau <strong>klik untuk memilih</strong></p>
+      <small>Mendukung JPG, PNG, WebP</small>
+      <input type="file" id="file-input" accept="image/*" hidden />
+    </div>
+
+    <!-- Pengaturan Konversi & Kompresi -->
+    <section id="controls" class="controls hidden">
+      <div class="control-group">
+        <label for="format-select">Format Tujuan:</label>
+        <select id="format-select">
+          <option value="image/webp">WebP (Paling Kecil)</option>
+          <option value="image/jpeg">JPG / JPEG</option>
+          <option value="image/png">PNG (Lossless)</option>
+        </select>
+      </div>
+
+      <div class="control-group" id="quality-group">
+        <label for="quality-slider">Kualitas: <span id="quality-val">80</span>%</label>
+        <input type="range" id="quality-slider" min="10" max="100" value="80" />
+      </div>
+
+      <div class="control-group">
+        <label for="max-width">Lebar Maksimal (px, opsional):</label>
+        <input type="number" id="max-width" placeholder="Contoh: 1280 (kosongkan = asli)" min="50" />
+      </div>
+
+      <button id="process-btn" class="btn-primary">Proses Gambar</button>
+    </section>
+
+    <!-- Hasil -->
+    <section id="result" class="result hidden">
+      <div class="stats">
+        <div><span>Ukuran Asli:</span> <strong id="orig-size">-</strong></div>
+        <div><span>Ukuran Baru:</span> <strong id="new-size">-</strong></div>
+        <div><span>Penghematan:</span> <strong id="saved-pct">-</strong></div>
+      </div>
+      <img id="preview-img" alt="Pratinjau hasil" />
+      <a id="download-btn" class="btn-success" download>Unduh Hasil</a>
+    </section>
+  </main>
+
+  <script src="./app.js"></script>
+</body>
+</html>
