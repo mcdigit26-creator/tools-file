@@ -51,6 +51,67 @@
   const rotateVal = document.getElementById('pf-rotate-val');
   const rotateZeroBtn = document.getElementById('pf-rotate-zero');
   const mirrorBtn = document.getElementById('pf-mirror-btn');
+
+  const undoBtn = document.getElementById('pf-undo-btn');
+  const redoBtn = document.getElementById('pf-redo-btn');
+  const pfSection = document.getElementById('img-sub-pasfoto');
+  const editorCanvasEl = document.getElementById('pf-editor-canvas');
+
+  let historyStack = [];
+  let historyIndex = -1;
+  const MAX_HISTORY = 40;
+
+  function getEditorSnapshot() {
+    return { zoom, offsetX, offsetY, rotateDeg, isMirrored };
+  }
+
+  function updateHistoryButtons() {
+    if (!undoBtn || !redoBtn) return;
+    undoBtn.disabled = historyIndex <= 0;
+    redoBtn.disabled = historyIndex < 0 || historyIndex >= historyStack.length - 1;
+  }
+
+  function saveHistory() {
+    const snap = getEditorSnapshot();
+    const current = historyStack[historyIndex];
+    if (
+      current &&
+      current.zoom === snap.zoom &&
+      current.offsetX === snap.offsetX &&
+      current.offsetY === snap.offsetY &&
+      current.rotateDeg === snap.rotateDeg &&
+      current.isMirrored === snap.isMirrored
+    ) {
+      return;
+    }
+    historyStack = historyStack.slice(0, historyIndex + 1);
+    historyStack.push(snap);
+    if (historyStack.length > MAX_HISTORY) historyStack.shift();
+    historyIndex = historyStack.length - 1;
+    updateHistoryButtons();
+  }
+
+  function resetHistory() {
+    historyStack = [getEditorSnapshot()];
+    historyIndex = 0;
+    updateHistoryButtons();
+  }
+
+  function applySnapshot(snap) {
+    if (!snap) return;
+    zoom = snap.zoom;
+    offsetX = snap.offsetX;
+    offsetY = snap.offsetY;
+    rotateDeg = snap.rotateDeg;
+    isMirrored = snap.isMirrored;
+    zoomSlider.value = Math.round(zoom * 100);
+    zoomVal.textContent = `${Math.round(zoom * 100)}%`;
+    rotateSlider.value = rotateDeg;
+    rotateVal.textContent = `${rotateDeg}°`;
+    mirrorBtn.classList.toggle('active', isMirrored);
+    renderEditor();
+    updateHistoryButtons();
+  }
   
   const layoutPills = document.querySelectorAll('#pf-layout-pills .pill');
   const sheetOptions = document.getElementById('pf-sheet-options');
@@ -290,6 +351,7 @@
       rotateSlider.value = 0;
       rotateVal.textContent = '0°';
       mirrorBtn.classList.remove('active');
+      resetHistory();
       renderEditor();
     };
     img.src = origUrl;
@@ -341,6 +403,7 @@
     rotateSlider.value = 0;
     rotateVal.textContent = '0°';
     mirrorBtn.classList.remove('active');
+    saveHistory();
     renderEditor();
   });
 
@@ -354,12 +417,14 @@
     rotateDeg = 0;
     rotateSlider.value = 0;
     rotateVal.textContent = '0°';
+    saveHistory();
     renderEditor();
   });
 
   mirrorBtn.addEventListener('click', () => {
     isMirrored = !isMirrored;
     mirrorBtn.classList.toggle('active', isMirrored);
+    saveHistory();
     renderEditor();
   });
 
