@@ -295,6 +295,284 @@
   let docxMaxW = 1600;
   let docxOutUrl = null;
 
+  const docxDirectPrintBtn = document.getElementById('docx-direct-print-btn');
+  const docxPrintPdfBtn = document.getElementById('docx-print-pdf-btn');
+
+  let activePrintIframe = null;
+  let activePrintBaseName = 'dokumen';
+  let activePrintFileRef = null;
+
+  function escapeHtmlTitle(str) {
+    return String(str || 'dokumen')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function clearPrintIframe() {
+    if (activePrintIframe) {
+      activePrintIframe.remove();
+      activePrintIframe = null;
+    }
+    activePrintFileRef = null;
+    activePrintBaseName = 'dokumen';
+    if (docxPrintPdfBtn) docxPrintPdfBtn.classList.add('hidden');
+  }
+
+  function getPageSizeCss(sectionEl) {
+    const wPx = Math.max(sectionEl.offsetWidth || 794, 200);
+    const hPx = Math.max(sectionEl.offsetHeight || 1123, 200);
+    const wPt = +(wPx * 0.75).toFixed(1);
+    const hPt = +(hPx * 0.75).toFixed(1);
+    const near = (a, b) => Math.abs(a - b) <= 10;
+
+    if (near(wPt, 595.3) && near(hPt, 841.9)) return { sizeCss: 'A4 portrait', wPt: 595.3, hPt: 841.9 };
+    if (near(wPt, 841.9) && near(hPt, 595.3)) return { sizeCss: 'A4 landscape', wPt: 841.9, hPt: 595.3 };
+    if (near(wPt, 612) && near(hPt, 792)) return { sizeCss: 'letter portrait', wPt: 612, hPt: 792 };
+    if (near(wPt, 792) && near(hPt, 612)) return { sizeCss: 'letter landscape', wPt: 792, hPt: 612 };
+    return { sizeCss: `${wPt}pt ${hPt}pt`, wPt, hPt };
+  }
+
+  function injectVectorPrintStyles(iframe, pageEls) {
+    const iframeDoc = iframe && iframe.contentDocument;
+    if (!iframeDoc || !pageEls.length) return;
+
+    const oldStyle = iframeDoc.getElementById('docx-print-rules');
+    if (oldStyle) oldStyle.remove();
+
+    const pageSize = getPageSizeCss(pageEls[0]);
+    let perPageRules = '';
+
+    pageEls.forEach((el, idx) => {
+      el.setAttribute('data-print-page', String(idx));
+      const elH = Math.ceil(el.offsetHeight || 0);
+      const elWPt = Math.ceil((el.offsetWidth || 794) * 0.75);
+      const elHPt = elH * 0.75;
+
+      // Kurangi 2pt hanya bila isi pas satu halaman agar tidak muncul halaman kosong ekstra
+      if (Math.abs(elHPt - pageSize.hPt) <= 6 && el.scrollHeight <= elH + 2) {
+        perPageRules += `section.docx[data-print-page="${idx}"] { min-height: ${Math.max(100, pageSize.hPt - 2).toFixed(1)}pt !important; }\n`;
+      }
+      if (Math.abs(elWPt - pageSize.wPt) > 10) {
+        perPageRules += `section.docx[data-print-page="${idx}"] { width: ${elWPt}pt !important; }\n`;
+      }
+    });
+
+    const printStyle = iframeDoc.createElement('style');
+    printStyle.id = 'docx-print-rules';
+    printStyle.textContent = `
+      @page {
+        size: ${pageSize.sizeCss};
+        margin: 0;
+      }
+      @media print {
+        html, body {
+          margin: 0 !important;
+          padding: 0 !important;
+          background: #ffffff !important;
+          -webkit-print-color-adjust: exact !important;
+          print-color-adjust: exact !important;
+        }
+        * {
+          -webkit-print-color-adjust: exact !important;
+          print-color-adjust: exact !important;
+        }
+        .docx-wrapper {
+          background: #ffffff !important;
+          padding: 0 !important;
+          margin: 0 !important;
+          display: block !important;
+        }
+        section.docx {
+          margin: 0 !important;
+          box-shadow: none !important;
+          border: none !important;
+          overflow: visible !important;
+          break-after: page;
+          page-break-after: always;
+          break-inside: avoid;
+          page-break-inside: avoid;
+        }
+        section.docx:last-of-type {
+          break-after: auto !important;
+          page-break-after: auto !important;
+        }
+        ${perPageRules}
+      }
+    `;
+    iframeDoc.head.appendChild(printStyle);
+  }
+
+  async function renderDocxToIsolatedIframe(docxFile, baseName, setP) {
+    if (!window.docx) {
+      throw new Error('Library docx-preview belum termuat.');
+    }
+
+    setP(15, 'Membaca tata letak & gaya asli dokumen Word...');
+    const arrayBuffer = await docxFile.arrayBuffer();
+
+    const iframe = document.createElement('iframe');
+    iframe.setAttribute('aria-hidden', 'true');
+    iframe.style.cssText =
+      'position:fixed;left:-12000px;top:0;width:1200px;height:1800px;border:0;background:#ffffff;pointer-events:none;z-index:-1;';
+
+    try {
+      await new Promise((resolve) => {
+        let done = false;
+        const finish = () => { if (!done) { done = true; resolve(); } };
+        iframe.addEventListener('load', finish, { once: true });
+        setTimeout(finish, 4500);
+        iframe.srcdoc = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>${escapeHtmlTitle(baseName)}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Carlito:ital,wght@0,400;0,700;1,400;1,700&family=Arimo:ital,wght@0,400;0,700;1,400;1,700&family=Tinos:ital,wght@0,400;0,700;1,400;1,700&display=swap" rel="stylesheet" />
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #ffffff;
+      color: #000000;
+      font-family: 'Calibri', 'Carlito', 'Arimo', Arial, sans-serif;
+      overflow: visible;
+    }
+    .docx-wrapper {
+      background: #ffffff !important;
+      padding: 0 !important;
+      display: block !important;
+    }
+    section.docx {
+      box-shadow: none !important;
+      margin: 0 !important;
+      background: #ffffff !important;
+      overflow: visible !important;
+    }
+    img {
+      max-width: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="docx-style-host"></div>
+  <div id="docx-mount"></div>
+</body>
+</html>`;
+        document.body.appendChild(iframe);
+      });
+
+      const iframeDoc = iframe.contentDocument;
+      const iframeWin = iframe.contentWindow;
+      const styleHost = iframeDoc && iframeDoc.getElementById('docx-style-host');
+      const mount = iframeDoc && iframeDoc.getElementById('docx-mount');
+      if (!iframeDoc || !iframeWin || !styleHost || !mount) {
+        throw new Error('Gagal menyiapkan ruang render terisolasi untuk dokumen Word.');
+      }
+
+      await window.docx.renderAsync(arrayBuffer, mount, styleHost, {
+        className: 'docx',
+        inWrapper: true,
+        ignoreWidth: false,
+        ignoreHeight: false,
+        ignoreFonts: false,
+        breakPages: true,
+        ignoreLastRenderedPageBreak: false,
+        renderHeaders: true,
+        renderFooters: true,
+        renderFootnotes: true,
+        renderEndnotes: true,
+        experimental: true,
+        trimXmlDeclaration: true,
+        useBase64URL: true
+      });
+
+      // Petakan font Word ke padanan metrik agar lebar baris & tabel lebih mendekati Word
+      const patchFonts = (css) => css
+        .replace(/(['"]?)Calibri\s+Light\1/gi, "'Calibri Light', 'Carlito'")
+        .replace(/(['"]?)Calibri\1(?!\s*(?:Light|Math))/gi, "'Calibri', 'Carlito'")
+        .replace(/(['"]?)Arial\1(?!\s*(?:Black|Narrow|Rounded))/gi, "'Arial', 'Arimo'")
+        .replace(/(['"]?)Times New Roman\1/gi, "'Times New Roman', 'Tinos'");
+
+      iframeDoc.querySelectorAll('style').forEach(st => {
+        if (st.textContent && /(calibri|arial|times new roman)/i.test(st.textContent)) {
+          st.textContent = patchFonts(st.textContent);
+        }
+      });
+      iframeDoc.querySelectorAll('[style]').forEach(el => {
+        const raw = el.getAttribute('style');
+        if (raw && /(calibri|arial|times new roman)/i.test(raw)) {
+          el.setAttribute('style', patchFonts(raw));
+        }
+      });
+
+      if (iframeDoc.fonts && iframeDoc.fonts.ready) {
+        await Promise.race([
+          iframeDoc.fonts.ready,
+          new Promise(res => setTimeout(res, 3500))
+        ]);
+      }
+
+      const imgs = Array.from(iframeDoc.querySelectorAll('img'));
+      await Promise.all(
+        imgs.map(img =>
+          img.complete
+            ? Promise.resolve()
+            : new Promise(res => { img.onload = res; img.onerror = res; })
+        )
+      );
+
+      await new Promise(res =>
+        iframeWin.requestAnimationFrame(() => iframeWin.requestAnimationFrame(res))
+      );
+
+      let pageEls = Array.from(iframeDoc.querySelectorAll('section.docx'));
+      if (!pageEls.length) {
+        pageEls = [mount];
+      }
+
+      iframe.style.width = `${Math.max(1200, iframeDoc.body.scrollWidth + 160)}px`;
+      iframe.style.height = `${Math.max(1800, iframeDoc.body.scrollHeight + 160)}px`;
+
+      injectVectorPrintStyles(iframe, pageEls);
+      return { iframe, iframeDoc, pageEls };
+    } catch (err) {
+      iframe.remove();
+      throw err;
+    }
+  }
+
+  function triggerIframePrint(iframe, baseName) {
+    if (!iframe || !iframe.contentWindow) {
+      FT.toast('Pratinjau vektor belum siap. Coba proses ulang dokumen.');
+      return;
+    }
+
+    const prevTitle = document.title;
+    let restored = false;
+    const restoreTitle = () => {
+      if (restored) return;
+      restored = true;
+      document.title = prevTitle;
+    };
+
+    try {
+      document.title = baseName || 'dokumen';
+      iframe.contentWindow.addEventListener('afterprint', restoreTitle, { once: true });
+      window.addEventListener('afterprint', restoreTitle, { once: true });
+      setTimeout(restoreTitle, 1500);
+
+      iframe.contentWindow.focus();
+      iframe.contentWindow.print();
+    } catch (err) {
+      restoreTitle();
+      console.error(err);
+      FT.toast('Browser menolak dialog cetak otomatis. Coba klik tombol Cetak sekali lagi.');
+    }
+  }
+  
   function moveDocxFile(idx, delta) {
     const target = idx + delta;
     if (target < 0 || target >= docxFiles.length) return;
