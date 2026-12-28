@@ -155,13 +155,20 @@
 
     const img = getActiveImage();
     if (img) {
-      // Base cover scale
       const baseScale = Math.max(w / img.width, h / img.height);
       const drawW = img.width * baseScale * zoom;
       const drawH = img.height * baseScale * zoom;
-      const x = (w - drawW) / 2 + offsetX;
-      const y = (h - drawH) / 2 + offsetY;
-      ctx.drawImage(img, x, y, drawW, drawH);
+
+      ctx.save();
+      ctx.translate(w / 2 + offsetX, h / 2 + offsetY);
+      if (rotateDeg !== 0) {
+        ctx.rotate((rotateDeg * Math.PI) / 180);
+      }
+      if (isMirrored) {
+        ctx.scale(-1, 1);
+      }
+      ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+      ctx.restore();
     }
     // Konversi ke Hitam Putih (Grayscale) — aman di semua browser & iOS Safari
  if (colorMode === 'bw' && img) {
@@ -278,7 +285,11 @@
       offsetY = 0;
       zoomSlider.value = 100;
       zoomVal.textContent = '100%';
-
+      rotateDeg = 0;
+      isMirrored = false;
+      rotateSlider.value = 0;
+      rotateVal.textContent = '0°';
+      mirrorBtn.classList.remove('active');
       renderEditor();
     };
     img.src = origUrl;
@@ -323,8 +334,32 @@
     zoom = 1;
     offsetX = 0;
     offsetY = 0;
+    rotateDeg = 0;
+    isMirrored = false;
     zoomSlider.value = 100;
     zoomVal.textContent = '100%';
+    rotateSlider.value = 0;
+    rotateVal.textContent = '0°';
+    mirrorBtn.classList.remove('active');
+    renderEditor();
+  });
+
+  rotateSlider.addEventListener('input', () => {
+    rotateDeg = parseFloat(rotateSlider.value) || 0;
+    rotateVal.textContent = `${rotateDeg}°`;
+    renderEditor();
+  });
+
+  rotateZeroBtn.addEventListener('click', () => {
+    rotateDeg = 0;
+    rotateSlider.value = 0;
+    rotateVal.textContent = '0°';
+    renderEditor();
+  });
+
+  mirrorBtn.addEventListener('click', () => {
+    isMirrored = !isMirrored;
+    mirrorBtn.classList.toggle('active', isMirrored);
     renderEditor();
   });
 
