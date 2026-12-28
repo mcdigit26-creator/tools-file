@@ -2,7 +2,7 @@
 <html lang="id" data-theme="light">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <meta name="theme-color" content="#2563eb" />
   <meta name="description" content="Kompresi dan konversi Gambar, Pasfoto AI, PDF, Word, dan PowerPoint 100% lokal di browser tanpa upload ke server." />
   <title>Convertools — Konversi &amp; Kompresi File Lokal</title>
@@ -878,7 +878,19 @@
 
   <!-- Toast Notification -->
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
-
+<!-- Exit Confirmation Modal (Mobile Back / Swipe-Back Guard) -->
+  <div id="exit-modal" class="exit-modal hidden" role="dialog" aria-modal="true" aria-labelledby="exit-modal-title">
+    <div class="exit-modal-backdrop" id="exit-modal-backdrop"></div>
+    <div class="exit-modal-sheet">
+      <div class="exit-modal-handle" aria-hidden="true"></div>
+      <h3 id="exit-modal-title" class="exit-modal-title">Keluar dari Convertools?</h3>
+      <p class="exit-modal-desc">File yang sedang dipilih atau belum diunduh akan hilang jika aplikasi ditutup.</p>
+      <div class="exit-modal-actions">
+        <button type="button" id="exit-cancel-btn" class="btn-primary">Tetap di Aplikasi</button>
+        <button type="button" id="exit-confirm-btn" class="btn-outline btn-danger-outline">Keluar</button>
+      </div>
+    </div>
+  </div>
   <!-- External Client-Side Libraries (otomatis di-cache oleh Service Worker) -->
   <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js" defer></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
