@@ -1672,3 +1672,31 @@ button, a, .pill, .tab-btn, .dropzone, summary {
     box-sizing: border-box;
   }
 }
+
+/* MODAL KONFIRMASI KELUAR (CENTER DI HP & AMAN DARI HIDDEN) */
+.exit-modal.hidden {
+  display: none;
+}
+
+@media (max-width: 580px) {
+  #exit-modal {
+    align-items: center;
+    justify-content: center;
+    padding: calc(1rem + env(safe-area-inset-top, 0px)) 1rem calc(1rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  #exit-modal .exit-modal-sheet {
+    width: 100%;
+    max-width: 380px;
+    border-radius: 18px;
+    border: 1px solid var(--border);
+    padding: 1.35rem 1.25rem;
+    margin: 0 auto;
+    box-sizing: border-box;
+    animation: sheetPop 0.2s ease;
+  }
+
+  #exit-modal .exit-modal-handle {
+    display: none;
+  }
+}
