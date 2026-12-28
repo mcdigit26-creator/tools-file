@@ -65,21 +65,35 @@ window.FileTools = window.FileTools || {};
   // PWA Install Prompt
   let deferredPrompt = null;
   const installBtn = document.getElementById('install-btn');
+  const isStandalone = () =>
+    window.matchMedia('(display-mode: standalone)').matches ||
+    window.navigator.standalone === true;
+
+  if (isStandalone()) {
+    installBtn.classList.add('hidden');
+  }
+
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
+    if (isStandalone()) return;
     deferredPrompt = e;
     installBtn.classList.remove('hidden');
   });
 
+  window.addEventListener('appinstalled', () => {
+    deferredPrompt = null;
+    installBtn.classList.add('hidden');
+    FT.toast('Convertools berhasil di-install!');
+  });
+
   installBtn.addEventListener('click', async () => {
-    if (deferredPrompt) {
-      deferredPrompt.prompt();
-      const { outcome } = await deferredPrompt.userChoice;
-      if (outcome === 'accepted') FT.toast('Aplikasi sedang di-install!');
-      deferredPrompt = null;
-    } else {
-      FT.toast('Buka menu browser lalu pilih "Add to Home Screen / Install App"');
+    if (!deferredPrompt) return;
+    deferredPrompt.prompt();
+    const { outcome } = await deferredPrompt.userChoice;
+    if (outcome === 'accepted') {
+      installBtn.classList.add('hidden');
     }
+    deferredPrompt = null;
   });
 
   // Dark Mode Toggle
