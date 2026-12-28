@@ -145,25 +145,16 @@ window.FileTools = window.FileTools || {};
   const exitBackdrop = document.getElementById('exit-modal-backdrop');
   const exitCancelBtn = document.getElementById('exit-cancel-btn');
   const exitConfirmBtn = document.getElementById('exit-confirm-btn');
+  const infoModal = document.getElementById('info-modal');
   const tabBtns = Array.from(document.querySelectorAll('.tab-btn'));
 
   if (!exitModal) return;
 
-  const tabHistory = [];
   const activeInit = document.querySelector('.tab-btn.active');
-  if (activeInit?.dataset.tab) tabHistory.push(activeInit.dataset.tab);
+  const tabHistory = [activeInit?.dataset.tab || 'image'];
 
   let isNavigatingBack = false;
   let allowExit = false;
-  let guardPushed = false;
-
-  function ensureHistoryGuard() {
-    if (allowExit) return;
-    if (!window.history.state || !window.history.state.ctGuard) {
-      window.history.pushState({ ctGuard: true }, '', window.location.href);
-      guardPushed = true;
-    }
-  }
 
   function openExitModal() {
     exitModal.classList.remove('hidden');
@@ -175,48 +166,58 @@ window.FileTools = window.FileTools || {};
     document.body.style.overflow = '';
   }
 
-  // Pasang guard saat pertama dibuka & pastikan aktif setelah interaksi pertama (aturan Chrome Android)
-  ensureHistoryGuard();
-  window.addEventListener('pointerdown', () => {
-    if (!guardPushed) ensureHistoryGuard();
-  }, { once: true, passive: true });
+  function pushGuardState(kind = 'root') {
+    if (allowExit) return;
+    window.history.pushState({ ctGuard: true, ctKind: kind }, '', window.location.href);
+  }
 
-  // Catat riwayat perpindahan tab & geser tab aktif ke tengah layar HP
+  // Pasang guard HANYA di dalam interaksi nyata pengguna agar Chrome Android tidak melewatinya
+  function armRootGuardOnGesture(e) {
+    if (allowExit) return;
+    if (e && e.isTrusted === false) return;
+    if (!exitModal.classList.contains('hidden')) return;
+    if (!window.history.state || !window.history.state.ctGuard) {
+      pushGuardState('root');
+    }
+  }
+
+  ['click', 'touchend', 'keydown'].forEach((evt) => {
+    document.addEventListener(evt, armRootGuardOnGesture, { capture: true, passive: true });
+  });
+
+  // Catat riwayat tab & pasang entri baru saat berpindah tab
   tabBtns.forEach((btn) => {
-    btn.addEventListener('click', () => {
+    btn.addEventListener('click', (e) => {
       const tab = btn.dataset.tab;
       btn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
 
-      if (isNavigatingBack || !tab) return;
+      if (isNavigatingBack || !tab || !e.isTrusted) return;
       if (tabHistory[tabHistory.length - 1] !== tab) {
         tabHistory.push(tab);
         if (tabHistory.length > 15) tabHistory.shift();
+        pushGuardState('tab');
       }
     });
   });
 
-  // Tangkap tombol Back / gesture swipe-back di HP
+  // Tangkap tombol Back / gesture swipe-back
   window.addEventListener('popstate', () => {
     if (allowExit) return;
 
-    // Pasang ulang guard agar aplikasi tidak langsung tertutup
-    window.history.pushState({ ctGuard: true }, '', window.location.href);
-    
-    // Jika modal Info sedang terbuka, tombol Back cukup menutup modal Info
-    const infoModalEl = document.getElementById('info-modal');
-    if (infoModalEl && !infoModalEl.classList.contains('hidden')) {
-      infoModalEl.classList.add('hidden');
+    // 1. Jika modal Info sedang terbuka, tutup modal Info saja
+    if (infoModal && !infoModal.classList.contains('hidden')) {
+      infoModal.classList.add('hidden');
       document.body.style.overflow = '';
       return;
     }
-    
-    // Jika dialog konfirmasi sedang terbuka, tombol Back menutup dialog saja (aman)
+
+    // 2. Jika dialog keluar sudah terbuka dan Back ditekan lagi -> izinkan keluar (double-back)
     if (!exitModal.classList.contains('hidden')) {
       closeExitModal();
       return;
     }
 
-    // Jika ada riwayat tab sebelumnya, kembali ke tab tersebut dulu
+    // 3. Jika ada riwayat tab sebelumnya, kembali ke tab itu dulu
     if (tabHistory.length > 1) {
       tabHistory.pop();
       const prevTab = tabHistory[tabHistory.length - 1];
@@ -230,62 +231,37 @@ window.FileTools = window.FileTools || {};
       }
     }
 
-    // Sudah di halaman awal -> tampilkan bottom sheet konfirmasi keluar
+    // 4. Sudah di tab awal -> tampilkan konfirmasi keluar
     openExitModal();
   });
 
-  exitCancelBtn.addEventListener('click', closeExitModal);
-  exitBackdrop.addEventListener('click', closeExitModal);
-
-  exitConfirmBtn.addEventListener('click', () => {
-    allowExit = true;
+  function stayInApp() {
     closeExitModal();
-    window.history.go(-2);
-    setTimeout(() => {
-      window.close();
-      if (window.FT && typeof window.FT.toast === 'function') {
-        window.FT.toast('Silakan tutup tab atau geser keluar untuk menutup aplikasi.');
-      }
-    }, 300);
-  });
+    if (!window.history.state || !window.history.state.ctGuard) {
+      pushGuardState('root');
+    }
+  }
+
+  if (exitCancelBtn) exitCancelBtn.addEventListener('click', stayInApp);
+  if (exitBackdrop) exitBackdrop.addEventListener('click', stayInApp);
+
+  if (exitConfirmBtn) {
+    exitConfirmBtn.addEventListener('click', () => {
+      allowExit = true;
+      closeExitModal();
+      window.history.back();
+      setTimeout(() => {
+        window.close();
+        if (window.FT && typeof window.FT.toast === 'function') {
+          window.FT.toast('Silakan tutup tab atau geser keluar untuk menutup aplikasi.');
+        }
+      }, 300);
+    });
+  }
 
   document.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !exitModal.classList.contains('hidden')) {
-      closeExitModal();
-    }
-  });
-})();
-
-/* === APP INFO MODAL === */
-(() => {
-  const infoModal = document.getElementById('info-modal');
-  const openInfoBtn = document.getElementById('open-info-btn');
-  const headerInfoBtn = document.getElementById('header-info-btn');
-  const infoBackdrop = document.getElementById('info-modal-backdrop');
-  const infoCloseBtn = document.getElementById('info-close-btn');
-  const infoCloseX = document.getElementById('info-close-x');
-
-  if (!infoModal) return;
-
-  function openInfoModal() {
-    infoModal.classList.remove('hidden');
-    document.body.style.overflow = 'hidden';
-  }
-
-  function closeInfoModal() {
-    infoModal.classList.add('hidden');
-    document.body.style.overflow = '';
-  }
-
-  if (openInfoBtn) openInfoBtn.addEventListener('click', openInfoModal);
-  if (headerInfoBtn) headerInfoBtn.addEventListener('click', openInfoModal);
-  if (infoBackdrop) infoBackdrop.addEventListener('click', closeInfoModal);
-  if (infoCloseBtn) infoCloseBtn.addEventListener('click', closeInfoModal);
-  if (infoCloseX) infoCloseX.addEventListener('click', closeInfoModal);
-
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && !infoModal.classList.contains('hidden')) {
-      closeInfoModal();
+      stayInApp();
     }
   });
 })();
