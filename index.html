@@ -43,6 +43,7 @@
           <svg id="icon-sun" class="hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
           <span class="btn-label-full" id="theme-label">Mode Gelap</span>
         </button>
+        <button type="button" id="header-info-btn" class="btn-outline btn-sm" title="Info Aplikasi">Info</button>
       </div>
     </div>
   </header>
@@ -871,8 +872,14 @@
   <!-- PRIVACY FOOTER -->
   <footer class="privacy-footer">
     <div class="footer-inner">
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
-      <span>File Anda 100% aman: Semua proses konversi dan kompresi dilakukan di browser Anda, tanpa internet atau upload ke server.</span>
+      <p class="footer-privacy">
+        &#128274; Semua file diproses 100% secara lokal di perangkat Anda tanpa diunggah ke server.
+      </p>
+      <div class="footer-meta">
+        <span>&copy; 2026 Muhammad Chandra </span>
+        <span class="footer-dot" aria-hidden="true">&bull;</span>
+        <button type="button" id="open-info-btn" class="footer-link-btn">Info Aplikasi &amp; Masukan</button>
+      </div>
     </div>
   </footer>
 
@@ -888,6 +895,51 @@
       <div class="exit-modal-actions">
         <button type="button" id="exit-cancel-btn" class="btn-primary">Tetap di Aplikasi</button>
         <button type="button" id="exit-confirm-btn" class="btn-outline btn-danger-outline">Keluar</button>
+      </div>
+    </div>
+  </div>
+  
+  <!-- App Info Modal -->
+  <div id="info-modal" class="exit-modal hidden" role="dialog" aria-modal="true" aria-labelledby="info-modal-title">
+    <div class="exit-modal-backdrop" id="info-modal-backdrop"></div>
+    <div class="exit-modal-sheet info-modal-sheet">
+      <div class="exit-modal-handle" aria-hidden="true"></div>
+      <div class="info-modal-header">
+        <div>
+          <h3 id="info-modal-title" class="exit-modal-title" style="margin-bottom:0.15rem;">Tentang Convertools</h3>
+          <span class="info-badge">Offline-First &bull; 100% Lokal</span>
+        </div>
+        <button type="button" id="info-close-x" class="info-close-btn" aria-label="Tutup">&times;</button>
+      </div>
+
+      <p class="info-modal-text">
+        Convertools dirancang untuk memudahkan proses kompresi dan konversi berbagai format file secara cepat langsung di perangkat Anda—tetap andal digunakan secara <strong>offline</strong> maupun saat kondisi jaringan tidak stabil. Semoga aplikasi ini dapat bermanfaat dan mendukung produktivitas Anda sehari-hari.
+      </p>
+      <p class="info-modal-text">
+        Menemukan kendala, <em>bug</em>, atau memiliki saran penambahan fitur? Masukan Anda sangat berharga untuk pengembangan aplikasi ini ke depannya.
+      </p>
+
+      <div class="info-dev-card">
+        <div class="info-dev-row">
+          <span class="info-dev-label">Pengembang</span>
+          <strong>Muhammad Chandra</strong>
+        </div>
+        <div class="info-dev-row">
+          <span class="info-dev-label">Email &amp; Masukan</span>
+          <a href="mailto:mcdigit26@gmail.com?subject=Masukan%20Aplikasi%20Convertools" class="info-email-link">
+            mcdigit26@gmail.com
+          </a>
+        </div>
+      </div>
+
+      <div class="info-modal-footer">
+        <span class="info-copyright">&copy; 2026 Muhammad Chandra</span>
+        <div class="info-modal-actions">
+          <a href="mailto:mcdigit26@gmail.com?subject=Masukan%20%2F%20Laporan%20Bug%20Convertools" class="btn-outline btn-sm">
+            Kirim Masukan
+          </a>
+          <button type="button" id="info-close-btn" class="btn-primary btn-sm">Tutup</button>
+        </div>
       </div>
     </div>
   </div>
