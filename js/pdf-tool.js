@@ -132,6 +132,15 @@
     renderScaleVal.textContent = `${renderScaleSlider.value}x`;
   });
 
+  function moveFile(idx, delta) {
+    const target = idx + delta;
+    if (target < 0 || target >= files.length) return;
+    const temp = files[idx];
+    files[idx] = files[target];
+    files[target] = temp;
+    renderFileList();
+  }
+
   function renderFileList() {
     if (!files.length) {
       dropEmpty.classList.remove('hidden');
@@ -143,21 +152,86 @@
     fileListEl.classList.remove('hidden');
     fileListEl.innerHTML = '';
 
+    const isMulti = (mode === 'merge' || mode === 'img2pdf');
+
     files.forEach((f, idx) => {
       const row = document.createElement('div');
       row.className = 'file-list-item';
+
+      const reorderBtns = isMulti ? `
+        <button type="button" class="icon-btn" data-action="up" title="Pindah ke atas" aria-label="Pindah ke atas" ${idx === 0 ? 'disabled' : ''}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
+        </button>
+        <button type="button" class="icon-btn" data-action="down" title="Pindah ke bawah" aria-label="Pindah ke bawah" ${idx === files.length - 1 ? 'disabled' : ''}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+      ` : '';
+
       row.innerHTML = `
-        <span><strong>${idx + 1}.</strong> ${f.name} (${FT.formatBytes(f.size)})</span>
-        <button type="button" class="btn-outline btn-xs" data-idx="${idx}">Hapus</button>
+        <span class="file-order-badge">${idx + 1}</span>
+        <div class="file-item-info">
+          <span class="file-item-name" title="${f.name}">${f.name}</span>
+          <span class="file-item-size">${FT.formatBytes(f.size)}</span>
+        </div>
+        <div class="file-item-actions">
+          ${reorderBtns}
+          <button type="button" class="icon-btn icon-btn-danger" data-action="remove" title="Hapus file" aria-label="Hapus file">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
+        </div>
       `;
-      row.querySelector('button').addEventListener('click', (e) => {
+
+      const upBtn = row.querySelector('[data-action="up"]');
+      const downBtn = row.querySelector('[data-action="down"]');
+      const removeBtn = row.querySelector('[data-action="remove"]');
+
+      if (upBtn) {
+        upBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          moveFile(idx, -1);
+        });
+      }
+      if (downBtn) {
+        downBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          moveFile(idx, 1);
+        });
+      }
+      removeBtn.addEventListener('click', (e) => {
         e.stopPropagation();
         files.splice(idx, 1);
         renderFileList();
       });
+
       fileListEl.appendChild(row);
     });
 
+    // Footer toolbar: tombol + (Tambah File / Ganti File) & Hapus Semua
+    const footer = document.createElement('div');
+    footer.className = 'file-list-footer';
+    footer.innerHTML = `
+      <button type="button" class="btn-add-file" data-action="add">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        <span>${isMulti ? 'Tambah File' : 'Ganti File'}</span>
+      </button>
+      ${isMulti && files.length > 1 ? '<button type="button" class="btn-clear-files" data-action="clear">Hapus Semua</button>' : ''}
+    `;
+
+    footer.querySelector('[data-action="add"]').addEventListener('click', (e) => {
+      e.stopPropagation();
+      fileInput.click();
+    });
+
+    const clearBtn = footer.querySelector('[data-action="clear"]');
+    if (clearBtn) {
+      clearBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        files = [];
+        renderFileList();
+      });
+    }
+
+    fileListEl.appendChild(footer);
     processBtn.disabled = (mode === 'merge' && files.length < 2);
   }
 
