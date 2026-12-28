@@ -1,0 +1,571 @@
+// Modul Pasfoto (ID Photo): Rasio 300 DPI, Ganti Background AI (ONNX/@imgly), & Cetak 4R/A4
+(function () {
+  const FT = window.FileTools;
+
+  // Sub-mode switcher inside Tab Gambar
+  const subPills = document.querySelectorAll('#img-submode-pills .pill');
+  const subCompress = document.getElementById('img-sub-compress');
+  const subPasfoto = document.getElementById('img-sub-pasfoto');
+
+  subPills.forEach(p => {
+    p.addEventListener('click', () => {
+      subPills.forEach(x => x.classList.remove('active'));
+      p.classList.add('active');
+      const mode = p.dataset.submode;
+      subCompress.classList.toggle('hidden', mode !== 'compress');
+      subPasfoto.classList.toggle('hidden', mode !== 'pasfoto');
+    });
+  });
+
+  // DOM Elements
+  const dropzone = document.getElementById('pf-dropzone');
+  const fileInput = document.getElementById('pf-input');
+  const dropEmpty = document.getElementById('pf-drop-empty');
+  const dropSelected = document.getElementById('pf-drop-selected');
+  const thumbImg = document.getElementById('pf-thumb');
+  const filenameEl = document.getElementById('pf-filename');
+  const statusBadge = document.getElementById('pf-status-badge');
+  const changeBtn = document.getElementById('pf-change-btn');
+
+  const sizePills = document.querySelectorAll('#pf-size-pills .pill');
+  const customDimWrap = document.getElementById('pf-custom-dim');
+  const customWInput = document.getElementById('pf-custom-w');
+  const customHInput = document.getElementById('pf-custom-h');
+
+  const bgPills = document.querySelectorAll('#pf-bg-pills .pill');
+  const customColorInput = document.getElementById('pf-custom-color');
+  const removeBgBtn = document.getElementById('pf-remove-bg-btn');
+  const removeBgLabel = document.getElementById('pf-remove-bg-label');
+  const aiHint = document.getElementById('pf-ai-hint');
+  const aiProgWrap = document.getElementById('pf-ai-progress-wrap');
+  const aiProgFill = document.getElementById('pf-ai-progress-fill');
+  const aiProgText = document.getElementById('pf-ai-progress-text');
+
+  const zoomSlider = document.getElementById('pf-zoom');
+  const zoomVal = document.getElementById('pf-zoom-val');
+  const resetPosBtn = document.getElementById('pf-reset-pos');
+  const guideToggle = document.getElementById('pf-guide-toggle');
+
+  const layoutPills = document.querySelectorAll('#pf-layout-pills .pill');
+  const sheetOptions = document.getElementById('pf-sheet-options');
+  const countPills = document.querySelectorAll('#pf-count-pills .pill');
+  const customCountWrap = document.getElementById('pf-custom-count-wrap');
+  const customCountInput = document.getElementById('pf-custom-count');
+  const gapPills = document.querySelectorAll('#pf-gap-pills .pill');
+  const cropmarksToggle = document.getElementById('pf-cropmarks');
+  const fmtPills = document.querySelectorAll('#pf-fmt-pills .pill');
+
+  const generateBtn = document.getElementById('pf-generate-btn');
+  const generateLabel = document.getElementById('pf-generate-label');
+
+  const dimBadge = document.getElementById('pf-dim-badge');
+  const editorCanvas = document.getElementById('pf-editor-canvas');
+  const editorCtx = editorCanvas.getContext('2d');
+  const stagePlaceholder = document.getElementById('pf-stage-placeholder');
+
+  const resEmpty = document.getElementById('pf-result-empty');
+  const resBody = document.getElementById('pf-result-body');
+  const resBanner = document.getElementById('pf-result-banner');
+  const statCm = document.getElementById('pf-stat-cm');
+  const statPx = document.getElementById('pf-stat-px');
+  const statSize = document.getElementById('pf-stat-size');
+  const resImg = document.getElementById('pf-result-img');
+  const dlBtn = document.getElementById('pf-download-btn');
+  const dlLabel = document.getElementById('pf-download-label');
+
+  // Constants (300 DPI)
+  const DPI = 300;
+  const CM_TO_PX = DPI / 2.54;
+  const MM_TO_PX = DPI / 25.4;
+
+  const PAPER_SIZES = {
+    '4r': { label: 'Kertas 4R (10.2 × 15.2 cm)', wCm: 10.2, hCm: 15.2, marginMm: 5 },
+    'a4': { label: 'Kertas A4 (21.0 × 29.7 cm)', wCm: 21.0, hCm: 29.7, marginMm: 10 }
+  };
+
+  // State
+  let currentFile = null;
+  let origImg = null;
+  let cutoutImg = null; // Cached transparent PNG from ONNX/Imgly
+  let origUrl = null;
+  let cutoutUrl = null;
+  let outUrl = null;
+  let imglyModule = null;
+  let isAiRunning = false;
+
+  let widthCm = 3;
+  let heightCm = 4;
+  let bgColor = 'original';
+  let zoom = 1;
+  let offsetX = 0; // Normalized in export canvas pixels
+  let offsetY = 0;
+
+  let outputLayout = 'single'; // single | 4r | a4
+  let photoCountMode = 'auto';
+  let gapMm = 4;
+  let outputFmt = 'image/jpeg';
+
+  // Dragging state
+  let isDragging = false;
+  let dragStartX = 0;
+  let dragStartY = 0;
+  let startOffsetX = 0;
+  let startOffsetY = 0;
+
+  function getTargetPx() {
+    const w = Math.max(100, Math.round(widthCm * CM_TO_PX));
+    const h = Math.max(100, Math.round(heightCm * CM_TO_PX));
+    return { w, h };
+  }
+
+  function updateDimBadge() {
+    const { w, h } = getTargetPx();
+    dimBadge.textContent = `${widthCm}×${heightCm} cm • ${w}×${h} px`;
+    editorCanvas.width = w;
+    editorCanvas.height = h;
+    renderEditor();
+  }
+
+  function getActiveImage() {
+    if (bgColor !== 'original' && cutoutImg) return cutoutImg;
+    return origImg;
+  }
+
+  function drawPasfotoToCanvas(ctx, w, h, showGuide) {
+    ctx.clearRect(0, 0, w, h);
+
+    // Fill background
+    if (bgColor !== 'original') {
+      ctx.fillStyle = bgColor;
+      ctx.fillRect(0, 0, w, h);
+    } else {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, w, h);
+    }
+
+    const img = getActiveImage();
+    if (img) {
+      // Base cover scale
+      const baseScale = Math.max(w / img.width, h / img.height);
+      const drawW = img.width * baseScale * zoom;
+      const drawH = img.height * baseScale * zoom;
+      const x = (w - drawW) / 2 + offsetX;
+      const y = (h - drawH) / 2 + offsetY;
+      ctx.drawImage(img, x, y, drawW, drawH);
+    }
+
+    // Face & shoulder alignment guide (only in interactive editor)
+    if (showGuide && img) {
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+      ctx.lineWidth = Math.max(1.5, w * 0.0045);
+      ctx.setLineDash([w * 0.025, w * 0.02]);
+
+      // Head oval guide
+      const headCx = w * 0.5;
+      const headCy = h * 0.39;
+      const headRx = w * 0.24;
+      const headRy = h * 0.24;
+      ctx.beginPath();
+      ctx.ellipse(headCx, headCy, headRx, headRy, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      // Eye line
+      ctx.beginPath();
+      ctx.moveTo(w * 0.15, h * 0.37);
+      ctx.lineTo(w * 0.85, h * 0.37);
+      ctx.stroke();
+
+      // Shoulder arc
+      ctx.beginPath();
+      ctx.ellipse(w * 0.5, h * 0.96, w * 0.44, h * 0.24, 0, Math.PI * 1.12, Math.PI * 1.88);
+      ctx.stroke();
+
+      // Center vertical guide
+      ctx.strokeStyle = 'rgba(37, 99, 235, 0.55)';
+      ctx.beginPath();
+      ctx.moveTo(w * 0.5, h * 0.08);
+      ctx.lineTo(w * 0.5, h * 0.92);
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  function renderEditor() {
+    const { w, h } = getTargetPx();
+    if (editorCanvas.width !== w || editorCanvas.height !== h) {
+      editorCanvas.width = w;
+      editorCanvas.height = h;
+    }
+    drawPasfotoToCanvas(editorCtx, w, h, guideToggle.checked);
+  }
+
+  // Pointer drag events (works for Mouse & Touch on mobile)
+  editorCanvas.addEventListener('pointerdown', (e) => {
+    if (!origImg) return;
+    isDragging = true;
+    editorCanvas.setPointerCapture(e.pointerId);
+    dragStartX = e.clientX;
+    dragStartY = e.clientY;
+    startOffsetX = offsetX;
+    startOffsetY = offsetY;
+  });
+
+  editorCanvas.addEventListener('pointermove', (e) => {
+    if (!isDragging || !origImg) return;
+    const rect = editorCanvas.getBoundingClientRect();
+    const scaleX = editorCanvas.width / rect.width;
+    const scaleY = editorCanvas.height / rect.height;
+    offsetX = startOffsetX + (e.clientX - dragStartX) * scaleX;
+    offsetY = startOffsetY + (e.clientY - dragStartY) * scaleY;
+    renderEditor();
+  });
+
+  function stopDrag() { isDragging = false; }
+  editorCanvas.addEventListener('pointerup', stopDrag);
+  editorCanvas.addEventListener('pointercancel', stopDrag);
+
+  // Upload handling
+  changeBtn.addEventListener('click', () => fileInput.click());
+
+  function handleFile(files) {
+    const file = files[0];
+    if (!file || !file.type.startsWith('image/')) {
+      FT.toast('Mohon pilih file foto (JPG, PNG, WebP).');
+      return;
+    }
+    currentFile = file;
+    cutoutImg = null;
+    if (cutoutUrl) { URL.revokeObjectURL(cutoutUrl); cutoutUrl = null; }
+    if (origUrl) URL.revokeObjectURL(origUrl);
+    origUrl = URL.createObjectURL(file);
+
+    const img = new Image();
+    img.onload = () => {
+      origImg = img;
+      thumbImg.src = origUrl;
+      filenameEl.textContent = `${file.name} (${FT.formatBytes(file.size)})`;
+      statusBadge.innerHTML = '&#10004; Foto siap diedit';
+      dropEmpty.classList.add('hidden');
+      dropSelected.classList.remove('hidden');
+      stagePlaceholder.classList.add('hidden');
+
+      removeBgBtn.disabled = false;
+      removeBgLabel.textContent = 'Hapus Background (AI ONNX)';
+      generateBtn.disabled = false;
+
+      zoom = 1;
+      offsetX = 0;
+      offsetY = 0;
+      zoomSlider.value = 100;
+      zoomVal.textContent = '100%';
+
+      renderEditor();
+    };
+    img.src = origUrl;
+  }
+
+  FT.setupDropzone(dropzone, fileInput, handleFile);
+
+  // Size selection
+  sizePills.forEach(p => {
+    p.addEventListener('click', () => {
+      sizePills.forEach(x => x.classList.remove('active'));
+      p.classList.add('active');
+      if (p.dataset.w === 'custom') {
+        customDimWrap.classList.remove('hidden');
+        widthCm = Math.max(1, parseFloat(customWInput.value) || 3);
+        heightCm = Math.max(1, parseFloat(customHInput.value) || 4);
+      } else {
+        customDimWrap.classList.add('hidden');
+        widthCm = parseFloat(p.dataset.w);
+        heightCm = parseFloat(p.dataset.h);
+      }
+      updateDimBadge();
+    });
+  });
+
+  function onCustomDimChange() {
+    widthCm = Math.max(1, parseFloat(customWInput.value) || 3);
+    heightCm = Math.max(1, parseFloat(customHInput.value) || 4);
+    updateDimBadge();
+  }
+  customWInput.addEventListener('input', onCustomDimChange);
+  customHInput.addEventListener('input', onCustomDimChange);
+
+  // Zoom & Guide
+  zoomSlider.addEventListener('input', () => {
+    zoom = parseInt(zoomSlider.value, 10) / 100;
+    zoomVal.textContent = `${zoomSlider.value}%`;
+    renderEditor();
+  });
+
+  resetPosBtn.addEventListener('click', () => {
+    zoom = 1;
+    offsetX = 0;
+    offsetY = 0;
+    zoomSlider.value = 100;
+    zoomVal.textContent = '100%';
+    renderEditor();
+  });
+
+  guideToggle.addEventListener('change', renderEditor);
+
+  // Background color pills
+  function selectBgColor(color, activePillEl) {
+    bgPills.forEach(x => x.classList.remove('active'));
+    if (activePillEl) activePillEl.classList.add('active');
+    bgColor = color;
+
+    if (color !== 'original' && currentFile && !cutoutImg && !isAiRunning) {
+      FT.toast('Menjalankan AI penghapus background...');
+      runBgRemoval();
+    } else {
+      renderEditor();
+    }
+  }
+
+  bgPills.forEach(p => {
+    if (p.classList.contains('pf-color-label')) return;
+    p.addEventListener('click', () => selectBgColor(p.dataset.bg, p));
+  });
+
+  customColorInput.addEventListener('input', () => {
+    selectBgColor(customColorInput.value, customColorInput.closest('.pf-color-label'));
+  });
+
+  // Dynamic ONNX / @imgly/background-removal loader
+  async function loadImgly() {
+    if (imglyModule) return imglyModule;
+    const urls = [
+      'https://esm.sh/@imgly/background-removal@1.5.5',
+      'https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.5.5/+esm'
+    ];
+    let lastErr = null;
+    for (const url of urls) {
+      try {
+        imglyModule = await import(url);
+        return imglyModule;
+      } catch (err) {
+        lastErr = err;
+      }
+    }
+    throw lastErr || new Error('Gagal memuat library AI ONNX. Pastikan koneksi internet aktif saat pertama kali.');
+  }
+
+  async function runBgRemoval() {
+    if (!currentFile || isAiRunning) return;
+    isAiRunning = true;
+    removeBgBtn.disabled = true;
+    generateBtn.disabled = true;
+    aiProgWrap.classList.remove('hidden');
+    aiProgFill.style.width = '8%';
+    aiProgText.textContent = 'Memuat mesin AI ONNX...';
+
+    try {
+      const mod = await loadImgly();
+      const removeBackground = mod.removeBackground || (mod.default && mod.default.removeBackground) || mod.default;
+      if (typeof removeBackground !== 'function') {
+        throw new Error('Fungsi removeBackground tidak ditemukan.');
+      }
+
+      const blob = await removeBackground(currentFile, {
+        model: 'isnet_fp16',
+        output: { format: 'image/png', quality: 0.95 },
+        progress: (key, current, total) => {
+          if (total > 0) {
+            const pct = Math.round((current / total) * 100);
+            aiProgFill.style.width = `${Math.max(10, pct)}%`;
+            if (key.includes('fetch')) {
+              aiProgText.textContent = `Mengunduh model AI (${pct}%)...`;
+            } else {
+              aiProgText.textContent = `Memproses potongan objek AI (${pct}%)...`;
+            }
+          }
+        }
+      });
+
+      if (cutoutUrl) URL.revokeObjectURL(cutoutUrl);
+      cutoutUrl = URL.createObjectURL(blob);
+
+      await new Promise((resolve, reject) => {
+        const img = new Image();
+        img.onload = () => { cutoutImg = img; resolve(); };
+        img.onerror = reject;
+        img.src = cutoutUrl;
+      });
+
+      // Jika warna masih 'original', otomatis pilih Merah agar perubahan langsung terlihat
+      if (bgColor === 'original') {
+        const redPill = document.querySelector('#pf-bg-pills [data-bg="#db1514"]');
+        bgPills.forEach(x => x.classList.remove('active'));
+        if (redPill) redPill.classList.add('active');
+        bgColor = '#db1514';
+      }
+
+      statusBadge.innerHTML = '&#10004; Background AI dihapus';
+      removeBgLabel.textContent = 'Background Dihapus (Ulangi AI)';
+      aiHint.textContent = 'Background berhasil dihapus! Klik warna Merah, Biru, Putih, atau Custom untuk ganti warna secara instan.';
+      renderEditor();
+      FT.toast('Background berhasil dihapus!');
+    } catch (err) {
+      console.error('AI BG Removal Error:', err);
+      FT.toast('Gagal menghapus background: ' + (err.message || 'Coba ulangi atau cek koneksi.'));
+    } finally {
+      isAiRunning = false;
+      aiProgWrap.classList.add('hidden');
+      removeBgBtn.disabled = !currentFile;
+      generateBtn.disabled = !origImg;
+    }
+  }
+
+  removeBgBtn.addEventListener('click', runBgRemoval);
+
+  // Sheet layout controls
+  layoutPills.forEach(p => {
+    p.addEventListener('click', () => {
+      layoutPills.forEach(x => x.classList.remove('active'));
+      p.classList.add('active');
+      outputLayout = p.dataset.layout;
+      sheetOptions.classList.toggle('hidden', outputLayout === 'single');
+      generateLabel.textContent =
+        outputLayout === 'single' ? 'Buat Pasfoto Satuan' :
+        outputLayout === '4r' ? 'Buat Lembar Cetak 4R' : 'Buat Lembar Cetak A4';
+    });
+  });
+
+  countPills.forEach(p => {
+    p.addEventListener('click', () => {
+      countPills.forEach(x => x.classList.remove('active'));
+      p.classList.add('active');
+      photoCountMode = p.dataset.count;
+      customCountWrap.classList.toggle('hidden', photoCountMode !== 'custom');
+    });
+  });
+
+  gapPills.forEach(p => {
+    p.addEventListener('click', () => {
+      gapPills.forEach(x => x.classList.remove('active'));
+      p.classList.add('active');
+      gapMm = parseInt(p.dataset.gap, 10);
+    });
+  });
+
+  fmtPills.forEach(p => {
+    p.addEventListener('click', () => {
+      fmtPills.forEach(x => x.classList.remove('active'));
+      p.classList.add('active');
+      outputFmt = p.dataset.fmt;
+    });
+  });
+
+  // Generate final output (Single or 4R/A4 Sheet)
+  generateBtn.addEventListener('click', () => {
+    if (!origImg) return;
+
+    const { w: photoW, h: photoH } = getTargetPx();
+
+    // 1. Render clean single pasfoto (tanpa garis bantu)
+    const singleCanvas = document.createElement('canvas');
+    singleCanvas.width = photoW;
+    singleCanvas.height = photoH;
+    drawPasfotoToCanvas(singleCanvas.getContext('2d'), photoW, photoH, false);
+
+    let finalCanvas = singleCanvas;
+    let infoCm = `${widthCm} × ${heightCm} cm`;
+    let bannerMsg = `&#10004; Pasfoto ${widthCm}×${heightCm} cm (300 DPI) siap diunduh!`;
+    let outFileName = `pasfoto-${widthCm}x${heightCm}cm`;
+
+    // 2. Jika mode Kertas 4R atau A4, susun rapi di kanvas kertas 300 DPI
+    if (outputLayout === '4r' || outputLayout === 'a4') {
+      const paper = PAPER_SIZES[outputLayout];
+      const paperW = Math.round(paper.wCm * CM_TO_PX);
+      const paperH = Math.round(paper.hCm * CM_TO_PX);
+      const marginPx = Math.round(paper.marginMm * MM_TO_PX);
+      const gapPx = Math.round(gapMm * MM_TO_PX);
+
+      const availW = paperW - marginPx * 2;
+      const availH = paperH - marginPx * 2;
+
+      const cols = Math.max(1, Math.floor((availW + gapPx) / (photoW + gapPx)));
+      const rows = Math.max(1, Math.floor((availH + gapPx) / (photoH + gapPx)));
+      const maxFit = cols * rows;
+
+      let targetCount = maxFit;
+      if (photoCountMode === 'custom') {
+        targetCount = Math.min(maxFit, Math.max(1, parseInt(customCountInput.value, 10) || maxFit));
+      } else if (photoCountMode !== 'auto') {
+        targetCount = Math.min(maxFit, parseInt(photoCountMode, 10));
+      }
+
+      const sheetCanvas = document.createElement('canvas');
+      sheetCanvas.width = paperW;
+      sheetCanvas.height = paperH;
+      const sCtx = sheetCanvas.getContext('2d');
+
+      // Putih bersih sebagai kertas foto
+      sCtx.fillStyle = '#ffffff';
+      sCtx.fillRect(0, 0, paperW, paperH);
+
+      // Pusatkan grid secara horizontal di kertas
+      const usedCols = Math.min(cols, targetCount);
+      const usedRows = Math.ceil(targetCount / cols);
+      const totalGridW = usedCols * photoW + (usedCols - 1) * gapPx;
+      const startX = Math.round((paperW - totalGridW) / 2);
+      const startY = marginPx;
+
+      const drawCrop = cropmarksToggle.checked;
+
+      let drawn = 0;
+      for (let r = 0; r < usedRows && drawn < targetCount; r++) {
+        for (let c = 0; c < cols && drawn < targetCount; c++) {
+          const x = startX + c * (photoW + gapPx);
+          const y = startY + r * (photoH + gapPx);
+          sCtx.drawImage(singleCanvas, x, y, photoW, photoH);
+
+          if (drawCrop) {
+            sCtx.save();
+            sCtx.strokeStyle = '#cbd5e1';
+            sCtx.lineWidth = 2;
+            sCtx.strokeRect(x, y, photoW, photoH);
+            sCtx.restore();
+          }
+          drawn++;
+        }
+      }
+
+      finalCanvas = sheetCanvas;
+      infoCm = `${outputLayout.toUpperCase()} (${drawn} foto)`;
+      bannerMsg = `&#10004; Lembar cetak ${outputLayout.toUpperCase()} berisi ${drawn} pasfoto (${widthCm}×${heightCm} cm) siap cetak!`;
+      outFileName = `pasfoto-${widthCm}x${heightCm}cm-${outputLayout}-${drawn}pcs`;
+    }
+
+    const ext = outputFmt === 'image/png' ? 'png' : 'jpg';
+    const quality = outputFmt === 'image/jpeg' ? 0.95 : undefined;
+
+    finalCanvas.toBlob((blob) => {
+      if (!blob) {
+        FT.toast('Gagal membuat file gambar.');
+        return;
+      }
+      if (outUrl) URL.revokeObjectURL(outUrl);
+      outUrl = URL.createObjectURL(blob);
+
+      resBanner.innerHTML = bannerMsg;
+      statCm.textContent = infoCm;
+      statPx.textContent = `${finalCanvas.width} × ${finalCanvas.height} px`;
+      statSize.textContent = FT.formatBytes(blob.size);
+
+      resImg.src = outUrl;
+      dlBtn.href = outUrl;
+      dlBtn.download = `${outFileName}.${ext}`;
+      dlLabel.textContent = `Unduh ${outFileName}.${ext} (${FT.formatBytes(blob.size)})`;
+
+      resEmpty.classList.add('hidden');
+      resBody.classList.remove('hidden');
+    }, outputFmt, quality);
+  });
+
+  // Init default badge
+  updateDimBadge();
+})();
