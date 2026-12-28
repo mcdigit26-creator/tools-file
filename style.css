@@ -1233,9 +1233,14 @@ body {
 }
 .pf-quick-actions {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.55rem;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.45rem;
   margin-bottom: 1rem;
+}
+.pf-action-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+  pointer-events: none;
 }
 .pf-action-btn {
   display: inline-flex;
@@ -1270,5 +1275,8 @@ body {
   }
   .pf-accordion-body {
     padding: 0.85rem 1.05rem 1.05rem;
+  }
+  .pf-quick-actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
