@@ -301,6 +301,7 @@
   let activePrintIframe = null;
   let activePrintBaseName = 'dokumen';
   let activePrintFileRef = null;
+  let activePrintKopStats = null;
 
   function escapeHtmlTitle(str) {
     return String(str || 'dokumen')
@@ -317,6 +318,7 @@
     }
     activePrintFileRef = null;
     activePrintBaseName = 'dokumen';
+    activePrintKopStats = null;
     if (docxPrintPdfBtn) docxPrintPdfBtn.classList.add('hidden');
   }
 
@@ -408,7 +410,7 @@
   async function readDocxSectionMarginsPx(arrayBuffer) {
     if (!window.JSZip) return [];
     try {
-      const zip = await window.JSZip.loadAsync(arrayBuffer);
+      const zip = await window.JSZip.loadAsync(arrayBuffer.slice(0));
       const docEntry = zip.file('word/document.xml');
       if (!docEntry) return [];
       const xmlText = await docEntry.async('text');
@@ -440,29 +442,20 @@
     }
   }
 
-  function findFirstVisibleContentBlock(root, excludeEl, iframeWin) {
-    if (!root) return null;
-    const stack = Array.from(root.children);
-    while (stack.length) {
-      const el = stack.shift();
-      if (!el || el === excludeEl) continue;
-      const cs = iframeWin.getComputedStyle(el);
+  function hasSiblingContentCell(cell, iframeWin) {
+    const row = cell && cell.parentElement;
+    if (!row) return false;
+    const cells = Array.from(row.children).filter(c => c !== cell);
+    for (const other of cells) {
+      const cs = iframeWin.getComputedStyle(other);
       if (cs.display === 'none' || cs.visibility === 'hidden') continue;
-      const tag = (el.tagName || '').toLowerCase();
-      if (tag === 'header' || tag === 'footer' || tag === 'style' || tag === 'script') continue;
-      const hasImg = !!el.querySelector('img');
-      const textLen = (el.textContent || '').replace(/\u00a0/g, ' ').trim().length;
-      if (!hasImg && textLen === 0) continue;
-      const rect = el.getBoundingClientRect();
-      if (rect.height <= 0.5 || rect.width <= 0.5) continue;
-      // Jika kontainer adalah <article> atau wrapper besar yang memiliki anak blok, telusuri anaknya
-      if ((tag === 'article' || tag === 'div' || tag === 'section') && el.children.length > 0 && !el.closest('table')) {
-        const childHit = findFirstVisibleContentBlock(el, excludeEl, iframeWin);
-        if (childHit) return childHit;
-      }
-      return el;
+      const rect = other.getBoundingClientRect();
+      if (rect.width <= 4) continue;
+      const hasMedia = !!other.querySelector('img, svg image, canvas');
+      const txtLen = (other.textContent || '').replace(/\u00a0/g, ' ').trim().length;
+      if (hasMedia || txtLen > 0) return true;
     }
-    return null;
+    return false;
   }
 
   function findNextVisibleBlockAfter(blockEl, stopRoot, iframeWin) {
@@ -472,12 +465,17 @@
       while (sib) {
         const cs = iframeWin.getComputedStyle(sib);
         if (cs.display !== 'none' && cs.visibility !== 'hidden') {
-          const hasImg = !!sib.querySelector('img');
+          const hasImg = !!sib.querySelector('img, svg image');
           const textLen = (sib.textContent || '').replace(/\u00a0/g, ' ').trim().length;
           const rect = sib.getBoundingClientRect();
           if ((hasImg || textLen > 0) && rect.height > 0.5) {
             if ((sib.tagName || '').toLowerCase() === 'article' && sib.children.length > 0) {
-              const firstChild = findFirstVisibleContentBlock(sib, null, iframeWin);
+              const firstChild = Array.from(sib.children).find(ch => {
+                const ccs = iframeWin.getComputedStyle(ch);
+                if (ccs.display === 'none' || ccs.visibility === 'hidden') return false;
+                const t = (ch.textContent || '').replace(/\u00a0/g, ' ').trim().length;
+                return (t > 0 || !!ch.querySelector('img, svg image')) && ch.getBoundingClientRect().height > 0.5;
+              });
               if (firstChild) return firstChild;
             }
             return sib;
@@ -490,8 +488,38 @@
     return null;
   }
 
-  // Rapikan margin horizontal, skala aman, jarak atas, & jarak bawah kop surat berbasis gambar
+  // Geser elemen secara horizontal ke targetLeft relatif terhadap halaman (section.docx)
+  // dengan pengukuran delta aktual (zeroLeft) agar kebal terhadap text-align, margin, & indent
+  function shiftElementToPageLeft(targetEl, measureEl, sec, targetLeft, iframeWin) {
+    const tCs = iframeWin.getComputedStyle(targetEl);
+    const isAbs = tCs.position === 'absolute' || tCs.position === 'fixed';
+
+    if (isAbs) {
+      targetEl.style.setProperty('right', 'auto', 'important');
+      targetEl.style.setProperty('left', '0px', 'important');
+    } else {
+      targetEl.style.setProperty('position', 'relative', 'important');
+      targetEl.style.setProperty('right', 'auto', 'important');
+      targetEl.style.setProperty('left', '0px', 'important');
+    }
+
+    const secLeftNow = sec.getBoundingClientRect().left;
+    const zeroLeft = measureEl.getBoundingClientRect().left;
+    const exactLeft = (secLeftNow + targetLeft) - zeroLeft;
+    targetEl.style.setProperty('left', `${exactLeft.toFixed(2)}px`, 'important');
+
+    // Koreksi sisa sub-piksel jika ada transform atau aturan flex
+    const checkErr = (sec.getBoundingClientRect().left + targetLeft) - measureEl.getBoundingClientRect().left;
+    if (Math.abs(checkErr) > 0.5) {
+      targetEl.style.setProperty('left', `${(exactLeft + checkErr).toFixed(2)}px`, 'important');
+    }
+  }
+
+  // Rapikan margin horizontal (simetris di tengah halaman), skala aman, jarak atas,
+  // & jarak bawah kop surat berbasis gambar/SVG di seluruh posisi (header, article, floating/wp:anchor)
   function normalizeKopSuratMargins(iframeDoc, iframeWin, pageEls, sectionMargins) {
+    const stats = { found: 0, adjusted: 0, details: [] };
+
     pageEls.forEach((sec, pageIdx) => {
       if (!sec || !sec.getBoundingClientRect) return;
       const secRectInit = sec.getBoundingClientRect();
@@ -506,144 +534,146 @@
         ? sectionMargins[Math.min(pageIdx, sectionMargins.length - 1)]
         : null;
 
-      // 1. Cari kandidat gambar kop surat:
-      //    a) Gambar lebar di dalam <header>
-      //    b) Gambar banner kop surat di blok paling awal <article> (jika kop ditaruh di body)
+      // 1. Pindai langsung seluruh <img> dan <svg> (berisi <image>) di area atas halaman
+      //    tanpa terkunci pada firstBlock / textContent.length <= 20 / wrapper height === 0
+      const rawEls = Array.from(sec.querySelectorAll('img, svg'));
       const candidates = [];
-      const seenImgs = new Set();
 
-      const headerEls = Array.from(sec.querySelectorAll('header'));
-      headerEls.forEach(hdr => {
-        Array.from(hdr.querySelectorAll('img')).forEach(img => {
-          if (seenImgs.has(img)) return;
-          const r = img.getBoundingClientRect();
-          if (r.width >= Math.min(contentW * 0.65, secRectInit.width * 0.55) && r.height >= 20) {
-            seenImgs.add(img);
-            candidates.push({ img, inHeader: true, headerEl: hdr, blockEl: img.closest('table, p, div') || img });
-          }
+      rawEls.forEach(el => {
+        if (el.closest('footer')) return;
+        const tag = (el.tagName || '').toLowerCase();
+        if (tag === 'svg' && !el.querySelector('image')) return;
+
+        const cs = iframeWin.getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden') return;
+
+        const r = el.getBoundingClientRect();
+        if (r.width <= 10 || r.height <= 10) return;
+
+        const inHeader = !!el.closest('header');
+        const topFromSec = r.top - secRectInit.top;
+        const maxTop = Math.min(340, secRectInit.height * 0.32);
+        if (topFromSec < -80 || topFromSec > maxTop) return;
+
+        const isWide = r.width >= secRectInit.width * 0.50 || r.width >= contentW * 0.62;
+        if (!isWide) return;
+
+        const aspect = r.height > 0 ? r.width / r.height : 0;
+        if (inHeader) {
+          if (r.height < 16 || r.height > secRectInit.height * 0.30) return;
+        } else {
+          if (r.height < 20 || r.height > 260 || aspect < 1.8) return;
+        }
+
+        // Lewati logo di dalam tabel multi-kolom hanya jika ada sel tetangga yang benar-benar berisi konten
+        const parentCell = el.closest('td, th');
+        if (parentCell && hasSiblingContentCell(parentCell, iframeWin)) return;
+
+        candidates.push({
+          el,
+          inHeader,
+          headerEl: el.closest('header'),
+          parentCell,
+          topFromSec,
+          width: r.width
         });
       });
 
-      const articleEl = sec.querySelector('article') || sec;
-      const firstBlock = findFirstVisibleContentBlock(articleEl, null, iframeWin);
-      if (firstBlock && !firstBlock.closest('header')) {
-        const blockText = (firstBlock.textContent || '').replace(/\u00a0/g, ' ').trim();
-        if (blockText.length <= 20) {
-          Array.from(firstBlock.querySelectorAll('img')).forEach(img => {
-            if (seenImgs.has(img)) return;
-            const r = img.getBoundingClientRect();
-            const aspect = r.height > 0 ? r.width / r.height : 0;
-            const topFromSec = r.top - secRectInit.top;
-            if (
-              topFromSec <= curPadTop + 80 &&
-              r.width >= contentW * 0.72 &&
-              r.height >= 24 &&
-              r.height <= 230 &&
-              aspect >= 2.5
-            ) {
-              seenImgs.add(img);
-              candidates.push({ img, inHeader: false, headerEl: null, blockEl: firstBlock });
-            }
-          });
-        }
-      }
-
       if (!candidates.length) return;
 
-      // Margin aman minimum dari tepi kertas (~8mm pada A4, atau setengah margin dokumen bila sangat sempit)
+      // Urutkan dari paling atas, lalu ambil kop paling atas (atau semua banner dalam header yang sama)
+      candidates.sort((a, b) => a.topFromSec - b.topFromSec || b.width - a.width);
+      const primary = candidates[0];
+      const selected = candidates.filter(c =>
+        c === primary ||
+        (primary.inHeader && c.inHeader && c.headerEl === primary.headerEl)
+      );
+
+      stats.found += selected.length;
+
+      // Margin aman minimum dari tepi kertas (~8mm pada A4, atau setengah margin dokumen bila sempit)
       const minEdgePx = Math.min(30, Math.max(12, Math.min(padL, padR) * 0.5));
       const maxAllowedW = Math.max(100, secRectInit.width - minEdgePx * 2);
 
-      candidates.forEach(({ img, inHeader, headerEl, blockEl }) => {
-        // Lewati logo kecil di dalam tabel multi-kolom (kop berbasis tabel teks + logo)
-        const parentCell = img.closest('td, th');
-        const parentRow = parentCell ? parentCell.parentElement : null;
-        const cellCount = parentRow ? parentRow.children.length : 0;
-        if (cellCount > 1) return;
-
-        // Buka pembatas overflow: hidden di elemen pembungkus hingga batas section.docx
-        let anc = img.parentElement;
+      selected.forEach(({ el, inHeader, headerEl, parentCell }) => {
+        // Buka pembatas overflow: hidden / clip di seluruh elemen pembungkus hingga section.docx
+        let anc = el.parentElement;
         while (anc && anc !== sec) {
           const ancCs = iframeWin.getComputedStyle(anc);
-          if (ancCs.overflowX === 'hidden' || ancCs.overflow === 'hidden' || ancCs.overflowX === 'clip') {
-            anc.style.overflow = 'visible';
+          if (['hidden', 'clip', 'auto', 'scroll'].includes(ancCs.overflowX) ||
+              ['hidden', 'clip'].includes(ancCs.overflow)) {
+            anc.style.setProperty('overflow', 'visible', 'important');
+            anc.style.setProperty('overflow-x', 'visible', 'important');
           }
           anc = anc.parentElement;
         }
 
-        // Tentukan apakah yang digeser adalah tabel 1-kolom pembungkus atau elemen <img> langsung
-        const singleTable = (cellCount === 1 && parentCell) ? parentCell.closest('table') : null;
-        const singleTableClean = singleTable && ((singleTable.textContent || '').replace(/\u00a0/g, ' ').trim().length <= 20);
-        let imgRect = img.getBoundingClientRect();
+        el.style.setProperty('max-width', 'none', 'important');
 
-        // Langkah A: Skalakan proporsional hanya bila gambar melebihi batas aman lebar halaman
+        // Tentukan elemen yang digeser: tabel 1-kolom bersih jika lebarnya membungkus gambar, selain itu el langsung
+        const singleTable = parentCell ? parentCell.closest('table') : null;
+        const singleTableText = singleTable ? (singleTable.textContent || '').replace(/\u00a0/g, ' ').trim() : '';
+        const singleTableClean = !!(singleTable && singleTableText.length <= 25 && !hasSiblingContentCell(parentCell, iframeWin));
+
+        let imgRect = el.getBoundingClientRect();
+        let didAdjust = false;
+
+        // Langkah A: Skalakan proporsional hanya bila gambar melebihi batas aman lebar kertas
         if (imgRect.width > maxAllowedW) {
-          img.style.width = `${maxAllowedW.toFixed(2)}px`;
-          img.style.height = 'auto';
-          img.style.maxWidth = 'none';
-          if (singleTableClean) {
-            singleTable.style.width = 'auto';
-            singleTable.style.maxWidth = 'none';
+          const aspectRatio = imgRect.width > 0 ? imgRect.height / imgRect.width : 0;
+          el.style.setProperty('width', `${maxAllowedW.toFixed(2)}px`, 'important');
+          if (aspectRatio > 0) {
+            el.style.setProperty('height', `${(maxAllowedW * aspectRatio).toFixed(2)}px`, 'important');
+          } else {
+            el.style.setProperty('height', 'auto', 'important');
           }
-          imgRect = img.getBoundingClientRect();
+          if (singleTableClean) {
+            singleTable.style.setProperty('width', 'auto', 'important');
+            singleTable.style.setProperty('max-width', 'none', 'important');
+          }
+          imgRect = el.getBoundingClientRect();
+          didAdjust = true;
         }
 
-        // Langkah B: Pusatkan secara simetris terhadap halaman (kiri = kanan) bila melebar/miring
+        // Langkah B: Pusatkan simetris terhadap lebar halaman penuh (margin kiri = margin kanan)
         const secRect = sec.getBoundingClientRect();
         const leftFromPage = imgRect.left - secRect.left;
         const rightFromPage = secRect.right - imgRect.right;
         const overflowsContent = imgRect.width > contentW + 2;
         const overflowsPageMargin = leftFromPage < minEdgePx - 1 || rightFromPage < minEdgePx - 1;
-        const unbalanced = Math.abs(leftFromPage - rightFromPage) > 4;
+        const unbalanced = Math.abs(leftFromPage - rightFromPage) > 2;
+
+        const tableRect = singleTableClean ? singleTable.getBoundingClientRect() : null;
+        const targetEl = (singleTableClean && tableRect && tableRect.width >= imgRect.width - 8 && tableRect.width <= imgRect.width + 24)
+          ? singleTable
+          : el;
 
         if (overflowsContent || overflowsPageMargin || unbalanced) {
           const targetLeft = (secRect.width - imgRect.width) / 2;
-          const deltaX = targetLeft - leftFromPage;
-
-          const tableRect = singleTableClean ? singleTable.getBoundingClientRect() : null;
-          const targetEl = (singleTableClean && tableRect && tableRect.width >= imgRect.width - 2)
-            ? singleTable
-            : img;
-
-          const tCs = iframeWin.getComputedStyle(targetEl);
-          if (tCs.position === 'absolute') {
-            const curLeft = parseFloat(tCs.left);
-            if (!Number.isNaN(curLeft)) {
-              targetEl.style.right = 'auto';
-              targetEl.style.left = `${(curLeft + deltaX).toFixed(2)}px`;
-            } else {
-              const curML = parseFloat(tCs.marginLeft) || 0;
-              targetEl.style.marginLeft = `${(curML + deltaX).toFixed(2)}px`;
-            }
-          } else {
-            const curML = parseFloat(tCs.marginLeft) || 0;
-            targetEl.style.marginLeft = `${(curML + deltaX).toFixed(2)}px`;
-          }
-
-          // Verifikasi ulang posisi aktual (menangani quirk flex justify-content / text-align)
-          const checkRect = img.getBoundingClientRect();
-          const checkLeft = checkRect.left - sec.getBoundingClientRect().left;
-          const residual = targetLeft - checkLeft;
-          if (Math.abs(residual) > 1.5) {
-            const tCs2 = iframeWin.getComputedStyle(targetEl);
-            if (tCs2.position === 'absolute') {
-              const curLeft2 = parseFloat(tCs2.left) || 0;
-              targetEl.style.right = 'auto';
-              targetEl.style.left = `${(curLeft2 + residual).toFixed(2)}px`;
-            } else {
-              const curLeft2 = (tCs2.position === 'relative' ? parseFloat(tCs2.left) : 0) || 0;
-              targetEl.style.position = 'relative';
-              targetEl.style.left = `${(curLeft2 + residual).toFixed(2)}px`;
-            }
-          }
+          shiftElementToPageLeft(targetEl, el, sec, targetLeft, iframeWin);
+          didAdjust = true;
         }
 
         // Langkah C: Rapikan jarak atas (header distance Word) agar kop tidak terlalu turun
         const secRectV = sec.getBoundingClientRect();
-        const imgRectV = img.getBoundingClientRect();
+        const imgRectV = el.getBoundingClientRect();
         const imgTopFromSec = imgRectV.top - secRectV.top;
         const latestPadTop = parseFloat(iframeWin.getComputedStyle(sec).paddingTop) || 0;
         const hasXmlHeader = xmlMargins && Number.isFinite(xmlMargins.header) && xmlMargins.header > 0;
+        const elCs = iframeWin.getComputedStyle(el);
+        let absWrapper = null;
+        if (!inHeader) {
+          let curNode = el;
+          while (curNode && curNode !== sec) {
+            const ccs = iframeWin.getComputedStyle(curNode);
+            if (ccs.position === 'absolute' || ccs.position === 'fixed') {
+              absWrapper = curNode;
+              break;
+            }
+            curNode = curNode.parentElement;
+          }
+        }
+        const isElAbs = !!absWrapper;
 
         if (inHeader && headerEl) {
           const targetTop = hasXmlHeader
@@ -655,63 +685,111 @@
             const shiftY = targetTop - imgTopFromSec;
             if (Math.abs(shiftY) > 4) {
               const curTop = parseFloat(hdrCs.top) || 0;
-              headerEl.style.top = `${Math.max(12, curTop + shiftY).toFixed(2)}px`;
+              headerEl.style.setProperty('top', `${Math.max(12, curTop + shiftY).toFixed(2)}px`, 'important');
+              didAdjust = true;
             }
           } else if (imgTopFromSec - targetTop > 4) {
             const beforeH = sec.offsetHeight;
             const deltaY = imgTopFromSec - targetTop;
             const reducePad = Math.min(Math.max(0, latestPadTop - 12), deltaY);
             if (reducePad > 1) {
-              sec.style.paddingTop = `${(latestPadTop - reducePad).toFixed(2)}px`;
-              if (secCs.boxSizing !== 'border-box' && sec.style.minHeight && sec.offsetHeight < beforeH - 0.5) {
+              sec.style.setProperty('padding-top', `${(latestPadTop - reducePad).toFixed(2)}px`, 'important');
+              if (sec.offsetHeight < beforeH - 0.5) {
                 const curMinH = parseFloat(iframeWin.getComputedStyle(sec).minHeight) || 0;
-                sec.style.minHeight = `${(curMinH + (beforeH - sec.offsetHeight)).toFixed(2)}px`;
+                sec.style.setProperty('min-height', `${(curMinH + (beforeH - sec.offsetHeight)).toFixed(2)}px`, 'important');
               }
+              didAdjust = true;
             }
-            const remainingY = (img.getBoundingClientRect().top - sec.getBoundingClientRect().top) - targetTop;
+            const remainingY = (el.getBoundingClientRect().top - sec.getBoundingClientRect().top) - targetTop;
             if (remainingY > 4) {
               const curHdrMT = parseFloat(hdrCs.marginTop) || 0;
               const pullUp = Math.min(remainingY, 60);
-              headerEl.style.marginTop = `${(curHdrMT - pullUp).toFixed(2)}px`;
+              headerEl.style.setProperty('margin-top', `${(curHdrMT - pullUp).toFixed(2)}px`, 'important');
+              didAdjust = true;
             }
           }
-        } else if (!inHeader && latestPadTop > 48) {
-          // Kop gambar ditaruh di paragraf pertama body: sesuaikan padding atas secara halus (~10-12mm)
+        } else if (!inHeader && latestPadTop > 48 && imgTopFromSec > 46) {
           const targetTop = hasXmlHeader && xmlMargins.header < latestPadTop
             ? Math.max(24, xmlMargins.header)
             : Math.min(latestPadTop, 40);
-          const reducePad = Math.min(Math.max(0, latestPadTop - targetTop), imgTopFromSec - targetTop);
-          if (reducePad > 4) {
-            const beforeH = sec.offsetHeight;
-            sec.style.paddingTop = `${(latestPadTop - reducePad).toFixed(2)}px`;
-            if (secCs.boxSizing !== 'border-box' && sec.style.minHeight && sec.offsetHeight < beforeH - 0.5) {
-              const curMinH = parseFloat(iframeWin.getComputedStyle(sec).minHeight) || 0;
-              sec.style.minHeight = `${(curMinH + (beforeH - sec.offsetHeight)).toFixed(2)}px`;
+
+          if (isElAbs && absWrapper) {
+            // Untuk gambar mengambang (wp:anchor), geser wrapper/gambar langsung tanpa menarik teks menabraknya
+            const wrapCs = iframeWin.getComputedStyle(absWrapper);
+            const shiftY = targetTop - imgTopFromSec;
+            if (shiftY < -4) {
+              const curTop = parseFloat(wrapCs.top) || 0;
+              absWrapper.style.setProperty('bottom', 'auto', 'important');
+              absWrapper.style.setProperty('top', `${(curTop + shiftY).toFixed(2)}px`, 'important');
+              didAdjust = true;
+            }
+          } else {
+            const reducePad = Math.min(Math.max(0, latestPadTop - targetTop), imgTopFromSec - targetTop);
+            if (reducePad > 4) {
+              const beforeH = sec.offsetHeight;
+              sec.style.setProperty('padding-top', `${(latestPadTop - reducePad).toFixed(2)}px`, 'important');
+              if (sec.offsetHeight < beforeH - 0.5) {
+                const curMinH = parseFloat(iframeWin.getComputedStyle(sec).minHeight) || 0;
+                sec.style.setProperty('min-height', `${(curMinH + (beforeH - sec.offsetHeight)).toFixed(2)}px`, 'important');
+              }
+              didAdjust = true;
             }
           }
         }
 
-        // Langkah D: Pastikan ada jarak napas tipis (>= 8px) antara tepi bawah kop dan judul isi dokumen
-        const refBlock = inHeader && headerEl ? headerEl : blockEl;
+        // Langkah D: Pastikan ada jarak napas tipis (>= 8px) antara tepi bawah kop dan blok judul isi di bawahnya
+        const blockContainer = el.closest('table, p, figure, div');
+        const refBlock = (inHeader && headerEl) ? headerEl : (blockContainer || el);
+        const refText = (!inHeader && blockContainer)
+          ? (blockContainer.textContent || '').replace(/\u00a0/g, ' ').trim()
+          : '';
         const nextEl = findNextVisibleBlockAfter(refBlock, sec, iframeWin);
-        if (nextEl) {
-          const kopBottom = img.getBoundingClientRect().bottom;
+
+        if (refText.length > 0 && !inHeader) {
+          // Kop gambar berada dalam paragraf yang sama dengan judul teks -> beri jarak bawah pada gambar
+          const curImgMB = parseFloat(iframeWin.getComputedStyle(el).marginBottom) || 0;
+          if (curImgMB < 8 && !isElAbs) {
+            el.style.setProperty('margin-bottom', '10px', 'important');
+            didAdjust = true;
+          }
+        } else if (nextEl) {
+          const kopBottom = el.getBoundingClientRect().bottom;
           const nextTop = nextEl.getBoundingClientRect().top;
           const gap = nextTop - kopBottom;
           if (gap < 8) {
             const extra = Math.ceil(10 - gap);
             const refCs = iframeWin.getComputedStyle(refBlock);
-            if (inHeader && headerEl && (refCs.position === 'absolute' || refCs.position === 'fixed')) {
+            if (isElAbs || (inHeader && headerEl && (refCs.position === 'absolute' || refCs.position === 'fixed'))) {
               const curNextMT = parseFloat(iframeWin.getComputedStyle(nextEl).marginTop) || 0;
-              nextEl.style.marginTop = `${(curNextMT + extra).toFixed(2)}px`;
+              nextEl.style.setProperty('margin-top', `${(curNextMT + extra).toFixed(2)}px`, 'important');
             } else {
               const curMB = parseFloat(refCs.marginBottom) || 0;
-              refBlock.style.marginBottom = `${(curMB + extra).toFixed(2)}px`;
+              refBlock.style.setProperty('margin-bottom', `${(curMB + extra).toFixed(2)}px`, 'important');
             }
+            didAdjust = true;
           }
         }
+
+        if (didAdjust) {
+          el.setAttribute('data-kop-centered', '1');
+          stats.adjusted += 1;
+        }
+        const afterRect = el.getBoundingClientRect();
+        const afterSec = sec.getBoundingClientRect();
+        stats.details.push({
+          page: pageIdx + 1,
+          inHeader,
+          tag: el.tagName.toLowerCase(),
+          pos: elCs.position,
+          leftMm: +(((afterRect.left - afterSec.left) / 96) * 25.4).toFixed(1),
+          rightMm: +(((afterSec.right - afterRect.right) / 96) * 25.4).toFixed(1),
+          topMm: +(((afterRect.top - afterSec.top) / 96) * 25.4).toFixed(1),
+          widthMm: +((afterRect.width / 96) * 25.4).toFixed(1)
+        });
       });
     });
+
+    return stats;
   }
 
   async function renderDocxToIsolatedIframe(docxFile, baseName, setP) {
@@ -845,7 +923,8 @@
 
       // Rapikan margin kiri-kanan & atas-bawah apabila kop surat menggunakan gambar
       const sectionMargins = await readDocxSectionMarginsPx(arrayBuffer);
-      normalizeKopSuratMargins(iframeDoc, iframeWin, pageEls, sectionMargins);
+      const kopStats = normalizeKopSuratMargins(iframeDoc, iframeWin, pageEls, sectionMargins);
+      console.info('[Convertools DOCX v4] Kop surat:', kopStats);
 
       await new Promise(res => iframeWin.requestAnimationFrame(res));
 
@@ -853,7 +932,7 @@
       iframe.style.height = `${Math.max(1800, iframeDoc.body.scrollHeight + 160)}px`;
 
       injectVectorPrintStyles(iframe, pageEls);
-      return { iframe, iframeDoc, pageEls };
+      return { iframe, iframeDoc, pageEls, kopStats };
     } catch (err) {
       iframe.remove();
       throw err;
@@ -1095,6 +1174,7 @@
         activePrintIframe = rendered.iframe;
         activePrintBaseName = baseName;
         activePrintFileRef = docxFile;
+        activePrintKopStats = rendered.kopStats;
         setP(100, 'Membuka dialog cetak PDF vektor...');
         docxProgWrap.classList.add('hidden');
         triggerIframePrint(activePrintIframe, activePrintBaseName);
@@ -1155,6 +1235,7 @@
             activePrintIframe = iframe;
             activePrintBaseName = baseName;
             activePrintFileRef = docxFile;
+            activePrintKopStats = rendered.kopStats;
           }
 
           const pdfDoc = await window.PDFLib.PDFDocument.create();
@@ -1233,7 +1314,10 @@
             `${baseName}.pdf`,
             `${pageEls.length} halaman (Layout Asli)`
           );
-          docxBanner.innerHTML = `&#10004; ${pageEls.length} halaman Word berhasil dikonversi ke PDF. Untuk teks yang bisa diseleksi, klik <strong>Cetak / Simpan PDF (Vektor)</strong> di bawah.`;
+          const kopNote = (activePrintKopStats && activePrintKopStats.adjusted > 0)
+            ? ` Kop surat dirapikan (${activePrintKopStats.adjusted}/${activePrintKopStats.found}).`
+            : '';
+          docxBanner.innerHTML = `&#10004; ${pageEls.length} halaman Word berhasil dikonversi ke PDF.${kopNote} Untuk teks yang bisa diseleksi, klik <strong>Cetak / Simpan PDF (Vektor)</strong> di bawah.`;
         } else {
           if (!window.mammoth) throw new Error('Library Mammoth belum termuat.');
           setP(40, 'Mengekstrak teks dokumen...');
