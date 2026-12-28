@@ -48,7 +48,7 @@
 html {
   width: 100%;
   max-width: 100%;
-  overflow-x: hidden;
+  overflow-x: clip;
 }
 
 body {
@@ -57,7 +57,7 @@ body {
   color: var(--text);
   width: 100%;
   max-width: 100%;
-  overflow-x: hidden;
+  overflow-x: clip;
   min-height: 100vh;
   display: flex;
   flex-direction: column;
@@ -1286,9 +1286,14 @@ body {
 
 /* MOBILE UX POLISH & TOUCH FEEL */
 html, body {
-  overscroll-behavior-x: none;
-  overscroll-behavior-y: contain;
   -webkit-tap-highlight-color: transparent;
+}
+
+@media (hover: none) and (pointer: coarse) {
+  html, body {
+    overscroll-behavior-x: none;
+    overscroll-behavior-y: contain;
+  }
 }
 
 button, a, .pill, .tab-btn, .dropzone, summary {
@@ -1337,6 +1342,9 @@ button, a, .pill, .tab-btn, .dropzone, summary {
   align-items: center;
   justify-content: center;
   padding: 1rem;
+}
+.exit-modal.hidden {
+  display: none;
 }
 
 .exit-modal-backdrop {
