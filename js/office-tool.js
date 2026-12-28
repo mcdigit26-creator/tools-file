@@ -492,50 +492,67 @@
           setP(15, 'Membaca tata letak & gaya asli dokumen Word...');
           const arrayBuffer = await docxFile.arrayBuffer();
 
-          const styleHostId = 'docx-style-sandbox';
-          const renderHostId = 'docx-render-sandbox';
-          const styleHost = document.createElement('div');
-          const renderHost = document.createElement('div');
-          styleHost.id = styleHostId;
-          renderHost.id = renderHostId;
-
-          // Isolasi CSS agar style.css Convertools tidak merusak font, logo, & tabel Word
-          const resetStyle = document.createElement('style');
-          resetStyle.textContent = `
-            #${renderHostId} {
-              color: #000000;
-              font-family: Calibri, "Segoe UI", Arial, sans-serif;
-              line-height: normal;
-              text-align: left;
-              background: #ffffff;
-            }
-            #${renderHostId} * {
-              box-sizing: border-box;
-            }
-            #${renderHostId} img {
-              max-width: none !important;
-            }
-            #${renderHostId} .docx-wrapper {
-              background: #ffffff !important;
-              padding: 0 !important;
-              display: block !important;
-            }
-            #${renderHostId} section.docx {
-              box-shadow: none !important;
-              margin: 0 !important;
-              overflow: visible !important;
-            }
-          `;
-          styleHost.appendChild(resetStyle);
-
-          // Beri lebar lega (1200px) agar halaman A4/Landscape tidak terpotong di layar HP
-          renderHost.style.cssText =
-            'position:fixed;left:-10000px;top:0;width:1200px;background:#ffffff;z-index:-1;pointer-events:none;overflow:visible;';
-          document.body.appendChild(styleHost);
-          document.body.appendChild(renderHost);
+          // Render di dalam iframe terisolasi agar bebas bocoran CSS & dark mode dari style.css
+          const iframe = document.createElement('iframe');
+          iframe.setAttribute('aria-hidden', 'true');
+          iframe.style.cssText =
+            'position:fixed;left:-12000px;top:0;width:1200px;height:1800px;border:0;background:#ffffff;pointer-events:none;z-index:-1;';
 
           try {
-            await window.docx.renderAsync(arrayBuffer, renderHost, styleHost, {
+            await new Promise((resolve) => {
+              let done = false;
+              const finish = () => { if (!done) { done = true; resolve(); } };
+              iframe.addEventListener('load', finish, { once: true });
+              setTimeout(finish, 4500);
+              iframe.srcdoc = `<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Carlito:ital,wght@0,400;0,700;1,400;1,700&family=Arimo:ital,wght@0,400;0,700;1,400;1,700&family=Tinos:ital,wght@0,400;0,700;1,400;1,700&display=swap" rel="stylesheet" />
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #ffffff;
+      color: #000000;
+      font-family: 'Calibri', 'Carlito', 'Arimo', Arial, sans-serif;
+      overflow: visible;
+    }
+    .docx-wrapper {
+      background: #ffffff !important;
+      padding: 0 !important;
+      display: block !important;
+    }
+    section.docx {
+      box-shadow: none !important;
+      margin: 0 !important;
+      background: #ffffff !important;
+      overflow: visible !important;
+    }
+    img {
+      max-width: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="docx-style-host"></div>
+  <div id="docx-mount"></div>
+</body>
+</html>`;
+              document.body.appendChild(iframe);
+            });
+
+            const iframeDoc = iframe.contentDocument;
+            const iframeWin = iframe.contentWindow;
+            const styleHost = iframeDoc && iframeDoc.getElementById('docx-style-host');
+            const mount = iframeDoc && iframeDoc.getElementById('docx-mount');
+            if (!iframeDoc || !iframeWin || !styleHost || !mount) {
+              throw new Error('Gagal menyiapkan ruang render terisolasi untuk dokumen Word.');
+            }
+
+            await window.docx.renderAsync(arrayBuffer, mount, styleHost, {
               className: 'docx',
               inWrapper: true,
               ignoreWidth: false,
@@ -543,16 +560,42 @@
               ignoreFonts: false,
               breakPages: true,
               ignoreLastRenderedPageBreak: false,
+              renderHeaders: true,
+              renderFooters: true,
+              renderFootnotes: true,
+              renderEndnotes: true,
               experimental: true,
               trimXmlDeclaration: true,
               useBase64URL: true
             });
 
-            // Tunggu font dan seluruh gambar (termasuk logo kop surat) selesai dimuat
-            if (document.fonts && document.fonts.ready) {
-              await document.fonts.ready;
+            // Petakan font Word ke padanan metrik agar lebar baris & tabel lebih mendekati Word
+            const patchFonts = (css) => css
+              .replace(/(['"]?)Calibri\s+Light\1/gi, "'Calibri Light', 'Carlito'")
+              .replace(/(['"]?)Calibri\1(?!\s*(?:Light|Math))/gi, "'Calibri', 'Carlito'")
+              .replace(/(['"]?)Arial\1(?!\s*(?:Black|Narrow|Rounded))/gi, "'Arial', 'Arimo'")
+              .replace(/(['"]?)Times New Roman\1/gi, "'Times New Roman', 'Tinos'");
+
+            iframeDoc.querySelectorAll('style').forEach(st => {
+              if (st.textContent && /(calibri|arial|times new roman)/i.test(st.textContent)) {
+                st.textContent = patchFonts(st.textContent);
+              }
+            });
+            iframeDoc.querySelectorAll('[style]').forEach(el => {
+              const raw = el.getAttribute('style');
+              if (raw && /(calibri|arial|times new roman)/i.test(raw)) {
+                el.setAttribute('style', patchFonts(raw));
+              }
+            });
+
+            // Tunggu font pengganti (dibatasi timeout agar tidak macet saat offline) & semua gambar siap
+            if (iframeDoc.fonts && iframeDoc.fonts.ready) {
+              await Promise.race([
+                iframeDoc.fonts.ready,
+                new Promise(res => setTimeout(res, 3500))
+              ]);
             }
-            const imgs = Array.from(renderHost.querySelectorAll('img'));
+            const imgs = Array.from(iframeDoc.querySelectorAll('img'));
             await Promise.all(
               imgs.map(img =>
                 img.complete
@@ -561,24 +604,37 @@
               )
             );
 
-            let pageEls = Array.from(renderHost.querySelectorAll('section.docx'));
+            // Beri 2 frame agar browser selesai menghitung ulang tata letak setelah font termuat
+            await new Promise(res =>
+              iframeWin.requestAnimationFrame(() => iframeWin.requestAnimationFrame(res))
+            );
+
+            let pageEls = Array.from(iframeDoc.querySelectorAll('section.docx'));
             if (!pageEls.length) {
-              pageEls = [renderHost];
+              pageEls = [mount];
             }
+
+            // Sesuaikan ukuran iframe dengan dokumen penuh agar tidak ada halaman yang terpotong
+            iframe.style.width = `${Math.max(1200, iframeDoc.body.scrollWidth + 160)}px`;
+            iframe.style.height = `${Math.max(1800, iframeDoc.body.scrollHeight + 160)}px`;
 
             const pdfDoc = await window.PDFLib.PDFDocument.create();
             docxPreview.innerHTML = '';
             const previewFrag = document.createDocumentFragment();
+            const usePng = pageEls.length <= 10;
 
             for (let i = 0; i < pageEls.length; i++) {
               const el = pageEls[i];
-              el.setAttribute('data-capture-page', String(i));
               const pct = 25 + Math.round(((i + 1) / pageEls.length) * 65);
               setP(pct, `Merender halaman ${i + 1} dari ${pageEls.length}...`);
 
-              // Ambil lebar & tinggi penuh (termasuk kop surat yang sedikit melebar)
-              const captureW = Math.ceil(Math.max(el.offsetWidth, el.scrollWidth));
-              const captureH = Math.ceil(Math.max(el.offsetHeight, el.scrollHeight));
+              el.style.margin = '0';
+              el.style.boxShadow = 'none';
+              el.style.overflow = 'visible';
+
+              const rect = el.getBoundingClientRect();
+              const captureW = Math.ceil(Math.max(el.offsetWidth, el.scrollWidth, rect.width));
+              const captureH = Math.ceil(Math.max(el.offsetHeight, el.scrollHeight, rect.height));
 
               const canvas = await window.html2canvas(el, {
                 scale: 2,
@@ -586,58 +642,39 @@
                 allowTaint: true,
                 backgroundColor: '#ffffff',
                 logging: false,
-                width: captureW,
-                height: captureH,
-                windowWidth: Math.max(captureW + 200, 1400),
-                windowHeight: Math.max(captureH + 200, 1600),
+                x: 0,
+                y: 0,
                 scrollX: 0,
                 scrollY: 0,
+                width: captureW,
+                height: captureH,
+                windowWidth: Math.max(captureW + 100, 1200),
+                windowHeight: Math.max(captureH + 100, 1600),
                 onclone: (clonedDoc) => {
-                  // Lepas kunci overflow-x: hidden & sembunyikan UI lain agar posisi tepat di (0,0)
-                  clonedDoc.documentElement.style.overflow = 'visible';
-                  clonedDoc.body.style.overflow = 'visible';
-                  clonedDoc.body.style.margin = '0';
-                  clonedDoc.body.style.padding = '0';
-                  clonedDoc.body.style.background = '#ffffff';
-
-                  const clonedHost = clonedDoc.getElementById(renderHostId);
-                  const clonedStyle = clonedDoc.getElementById(styleHostId);
-                  Array.from(clonedDoc.body.children).forEach(child => {
-                    if (child !== clonedHost && child !== clonedStyle) {
-                      child.style.display = 'none';
+                  // Isolasi halaman aktif agar selalu mulai tepat dari koordinat (0, 0)
+                  clonedDoc.querySelectorAll('section.docx').forEach((sec, idx) => {
+                    if (idx !== i) {
+                      sec.style.display = 'none';
+                    } else {
+                      sec.style.margin = '0';
+                      sec.style.boxShadow = 'none';
+                      sec.style.overflow = 'visible';
                     }
                   });
-
-                  if (clonedHost) {
-                    clonedHost.style.position = 'static';
-                    clonedHost.style.left = '0';
-                    clonedHost.style.top = '0';
-                    clonedHost.style.width = `${Math.max(captureW + 100, 1200)}px`;
-                    clonedHost.style.overflow = 'visible';
-                  }
-
-                  const clonedPage = clonedDoc.querySelector(`[data-capture-page="${i}"]`);
-                  if (clonedPage) {
-                    clonedPage.style.margin = '0';
-                    clonedPage.style.boxShadow = 'none';
-                    clonedPage.style.overflow = 'visible';
-                  }
                 }
               });
 
-              const jpgBlob = await new Promise(resolve =>
-                canvas.toBlob(resolve, 'image/jpeg', 0.94)
-              );
-              const jpgBytes = await jpgBlob.arrayBuffer();
-              const jpgImage = await pdfDoc.embedJpg(jpgBytes);
+              const pdfImg = usePng
+                ? await pdfDoc.embedPng(await (await new Promise(r => canvas.toBlob(r, 'image/png'))).arrayBuffer())
+                : await pdfDoc.embedJpg(await (await new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.94))).arrayBuffer());
 
               const pageW = Math.max(200, captureW * 0.75);
               const pageH = Math.max(200, captureH * 0.75);
               const page = pdfDoc.addPage([pageW, pageH]);
-              page.drawImage(jpgImage, { x: 0, y: 0, width: pageW, height: pageH });
+              page.drawImage(pdfImg, { x: 0, y: 0, width: pageW, height: pageH });
 
               const thumb = document.createElement('img');
-              thumb.src = canvas.toDataURL('image/jpeg', 0.75);
+              thumb.src = canvas.toDataURL('image/jpeg', 0.8);
               thumb.alt = `Halaman ${i + 1}`;
               thumb.style.cssText =
                 'width:100%;display:block;margin-bottom:10px;border:1px solid #cbd5e1;border-radius:4px;background:#fff;';
@@ -658,8 +695,7 @@
             );
             docxBanner.innerHTML = `&#10004; ${pageEls.length} halaman Word berhasil dikonversi ke PDF sesuai format asli!`;
           } finally {
-            renderHost.remove();
-            styleHost.remove();
+            iframe.remove();
           }
         } else {
           if (!window.mammoth) throw new Error('Library Mammoth belum termuat.');
