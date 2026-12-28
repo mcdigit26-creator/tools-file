@@ -201,7 +201,15 @@ window.FileTools = window.FileTools || {};
 
     // Pasang ulang guard agar aplikasi tidak langsung tertutup
     window.history.pushState({ ctGuard: true }, '', window.location.href);
-
+    
+    // Jika modal Info sedang terbuka, tombol Back cukup menutup modal Info
+    const infoModalEl = document.getElementById('info-modal');
+    if (infoModalEl && !infoModalEl.classList.contains('hidden')) {
+      infoModalEl.classList.add('hidden');
+      document.body.style.overflow = '';
+      return;
+    }
+    
     // Jika dialog konfirmasi sedang terbuka, tombol Back menutup dialog saja (aman)
     if (!exitModal.classList.contains('hidden')) {
       closeExitModal();
@@ -221,13 +229,7 @@ window.FileTools = window.FileTools || {};
         return;
       }
     }
-// Jika modal Info sedang terbuka, tombol Back cukup menutup modal Info
-    const infoModalEl = document.getElementById('info-modal');
-    if (infoModalEl && !infoModalEl.classList.contains('hidden')) {
-      infoModalEl.classList.add('hidden');
-      document.body.style.overflow = '';
-      return;
-    }
+
     // Sudah di halaman awal -> tampilkan bottom sheet konfirmasi keluar
     openExitModal();
   });
