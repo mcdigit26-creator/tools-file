@@ -492,11 +492,45 @@
           setP(15, 'Membaca tata letak & gaya asli dokumen Word...');
           const arrayBuffer = await docxFile.arrayBuffer();
 
-          // Wadah sementara di luar layar agar browser menghitung layout & margin asli Word
+          const styleHostId = 'docx-style-sandbox';
+          const renderHostId = 'docx-render-sandbox';
           const styleHost = document.createElement('div');
           const renderHost = document.createElement('div');
+          styleHost.id = styleHostId;
+          renderHost.id = renderHostId;
+
+          // Isolasi CSS agar style.css Convertools tidak merusak font, logo, & tabel Word
+          const resetStyle = document.createElement('style');
+          resetStyle.textContent = `
+            #${renderHostId} {
+              color: #000000;
+              font-family: Calibri, "Segoe UI", Arial, sans-serif;
+              line-height: normal;
+              text-align: left;
+              background: #ffffff;
+            }
+            #${renderHostId} * {
+              box-sizing: border-box;
+            }
+            #${renderHostId} img {
+              max-width: none !important;
+            }
+            #${renderHostId} .docx-wrapper {
+              background: #ffffff !important;
+              padding: 0 !important;
+              display: block !important;
+            }
+            #${renderHostId} section.docx {
+              box-shadow: none !important;
+              margin: 0 !important;
+              overflow: visible !important;
+            }
+          `;
+          styleHost.appendChild(resetStyle);
+
+          // Beri lebar lega (1200px) agar halaman A4/Landscape tidak terpotong di layar HP
           renderHost.style.cssText =
-            'position:fixed;left:-99999px;top:0;background:#ffffff;z-index:-1;pointer-events:none;';
+            'position:fixed;left:-10000px;top:0;width:1200px;background:#ffffff;z-index:-1;pointer-events:none;overflow:visible;';
           document.body.appendChild(styleHost);
           document.body.appendChild(renderHost);
 
@@ -509,12 +543,12 @@
               ignoreFonts: false,
               breakPages: true,
               ignoreLastRenderedPageBreak: false,
-              experimental: false,
+              experimental: true,
               trimXmlDeclaration: true,
               useBase64URL: true
             });
 
-            // Tunggu font dan semua gambar di dalam dokumen selesai dimuat
+            // Tunggu font dan seluruh gambar (termasuk logo kop surat) selesai dimuat
             if (document.fonts && document.fonts.ready) {
               await document.fonts.ready;
             }
@@ -527,7 +561,6 @@
               )
             );
 
-            // Ambil tiap halaman (<section class="docx">) hasil render Word
             let pageEls = Array.from(renderHost.querySelectorAll('section.docx'));
             if (!pageEls.length) {
               pageEls = [renderHost];
@@ -539,19 +572,57 @@
 
             for (let i = 0; i < pageEls.length; i++) {
               const el = pageEls[i];
+              el.setAttribute('data-capture-page', String(i));
               const pct = 25 + Math.round(((i + 1) / pageEls.length) * 65);
               setP(pct, `Merender halaman ${i + 1} dari ${pageEls.length}...`);
 
-              // Pastikan tidak ada bayangan/margin pembungkus yang ikut terpotret
-              el.style.boxShadow = 'none';
-              el.style.margin = '0';
+              // Ambil lebar & tinggi penuh (termasuk kop surat yang sedikit melebar)
+              const captureW = Math.ceil(Math.max(el.offsetWidth, el.scrollWidth));
+              const captureH = Math.ceil(Math.max(el.offsetHeight, el.scrollHeight));
 
               const canvas = await window.html2canvas(el, {
                 scale: 2,
                 useCORS: true,
                 allowTaint: true,
                 backgroundColor: '#ffffff',
-                logging: false
+                logging: false,
+                width: captureW,
+                height: captureH,
+                windowWidth: Math.max(captureW + 200, 1400),
+                windowHeight: Math.max(captureH + 200, 1600),
+                scrollX: 0,
+                scrollY: 0,
+                onclone: (clonedDoc) => {
+                  // Lepas kunci overflow-x: hidden & sembunyikan UI lain agar posisi tepat di (0,0)
+                  clonedDoc.documentElement.style.overflow = 'visible';
+                  clonedDoc.body.style.overflow = 'visible';
+                  clonedDoc.body.style.margin = '0';
+                  clonedDoc.body.style.padding = '0';
+                  clonedDoc.body.style.background = '#ffffff';
+
+                  const clonedHost = clonedDoc.getElementById(renderHostId);
+                  const clonedStyle = clonedDoc.getElementById(styleHostId);
+                  Array.from(clonedDoc.body.children).forEach(child => {
+                    if (child !== clonedHost && child !== clonedStyle) {
+                      child.style.display = 'none';
+                    }
+                  });
+
+                  if (clonedHost) {
+                    clonedHost.style.position = 'static';
+                    clonedHost.style.left = '0';
+                    clonedHost.style.top = '0';
+                    clonedHost.style.width = `${Math.max(captureW + 100, 1200)}px`;
+                    clonedHost.style.overflow = 'visible';
+                  }
+
+                  const clonedPage = clonedDoc.querySelector(`[data-capture-page="${i}"]`);
+                  if (clonedPage) {
+                    clonedPage.style.margin = '0';
+                    clonedPage.style.boxShadow = 'none';
+                    clonedPage.style.overflow = 'visible';
+                  }
+                }
               });
 
               const jpgBlob = await new Promise(resolve =>
@@ -560,15 +631,13 @@
               const jpgBytes = await jpgBlob.arrayBuffer();
               const jpgImage = await pdfDoc.embedJpg(jpgBytes);
 
-              // Konversi ukuran piksel layar (96 DPI) ke poin PDF (72 DPI) agar A4/Letter/Landscape persis
-              const pageW = Math.max(200, el.offsetWidth * 0.75);
-              const pageH = Math.max(200, el.offsetHeight * 0.75);
+              const pageW = Math.max(200, captureW * 0.75);
+              const pageH = Math.max(200, captureH * 0.75);
               const page = pdfDoc.addPage([pageW, pageH]);
               page.drawImage(jpgImage, { x: 0, y: 0, width: pageW, height: pageH });
 
-              // Tambahkan pratinjau halaman di panel hasil
               const thumb = document.createElement('img');
-              thumb.src = canvas.toDataURL('image/jpeg', 0.7);
+              thumb.src = canvas.toDataURL('image/jpeg', 0.75);
               thumb.alt = `Halaman ${i + 1}`;
               thumb.style.cssText =
                 'width:100%;display:block;margin-bottom:10px;border:1px solid #cbd5e1;border-radius:4px;background:#fff;';
