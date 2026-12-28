@@ -47,6 +47,11 @@
   const resetPosBtn = document.getElementById('pf-reset-pos');
   const guideToggle = document.getElementById('pf-guide-toggle');
 
+  const rotateSlider = document.getElementById('pf-rotate');
+  const rotateVal = document.getElementById('pf-rotate-val');
+  const rotateZeroBtn = document.getElementById('pf-rotate-zero');
+  const mirrorBtn = document.getElementById('pf-mirror-btn');
+  
   const layoutPills = document.querySelectorAll('#pf-layout-pills .pill');
   const sheetOptions = document.getElementById('pf-sheet-options');
   const countPills = document.querySelectorAll('#pf-count-pills .pill');
@@ -102,6 +107,9 @@
   let offsetX = 0; // Normalized in export canvas pixels
   let offsetY = 0;
 
+  let rotateDeg = 0;
+  let isMirrored = false;
+  
   let outputLayout = 'single'; // single | 4r | a4
   let photoCountMode = 'auto';
   let gapMm = 4;
