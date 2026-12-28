@@ -485,26 +485,113 @@
           const res = await compressOfficeMedia(docxFile, 'word/media/', q, docxMaxW, setP);
           showDocxResult(res.blob, docxFile.size, `${baseName}-compressed.docx`, `${res.compressedCount}/${res.totalMedia} gambar dikompres`);
         } else if (docxMode === 'to-pdf') {
-          if (!window.mammoth || !window.html2pdf) throw new Error('Library konversi DOCX belum termuat.');
-          setP(30, 'Membaca isi dokumen Word...');
-          const { value: html } = await window.mammoth.convertToHtml({ arrayBuffer: await docxFile.arrayBuffer() });
-          setP(65, 'Merender halaman PDF...');
-          const container = document.createElement('div');
-          container.style.cssText = 'padding:24px;font-family:Inter,Arial,sans-serif;color:#111;line-height:1.6;font-size:12pt;';
-          container.innerHTML = html;
+          if (!window.docx || !window.html2canvas || !window.PDFLib) {
+            throw new Error('Library konversi DOCX (docx-preview / html2canvas / pdf-lib) belum termuat.');
+          }
 
-          const pdfBlob = await window.html2pdf().set({
-            margin: 12,
-            filename: `${baseName}.pdf`,
-            image: { type: 'jpeg', quality: 0.92 },
-            html2canvas: { scale: 2, useCORS: true },
-            jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
-          }).from(container).outputPdf('blob');
+          setP(15, 'Membaca tata letak & gaya asli dokumen Word...');
+          const arrayBuffer = await docxFile.arrayBuffer();
 
-          docxPreview.innerHTML = html;
-          docxPreview.classList.remove('hidden');
-          showDocxResult(pdfBlob, docxFile.size, `${baseName}.pdf`, 'Format PDF (A4)');
-          docxBanner.innerHTML = '&#10004; Dokumen Word berhasil dikonversi ke PDF!';
+          // Wadah sementara di luar layar agar browser menghitung layout & margin asli Word
+          const styleHost = document.createElement('div');
+          const renderHost = document.createElement('div');
+          renderHost.style.cssText =
+            'position:fixed;left:-99999px;top:0;background:#ffffff;z-index:-1;pointer-events:none;';
+          document.body.appendChild(styleHost);
+          document.body.appendChild(renderHost);
+
+          try {
+            await window.docx.renderAsync(arrayBuffer, renderHost, styleHost, {
+              className: 'docx',
+              inWrapper: true,
+              ignoreWidth: false,
+              ignoreHeight: false,
+              ignoreFonts: false,
+              breakPages: true,
+              ignoreLastRenderedPageBreak: false,
+              experimental: false,
+              trimXmlDeclaration: true,
+              useBase64URL: true
+            });
+
+            // Tunggu font dan semua gambar di dalam dokumen selesai dimuat
+            if (document.fonts && document.fonts.ready) {
+              await document.fonts.ready;
+            }
+            const imgs = Array.from(renderHost.querySelectorAll('img'));
+            await Promise.all(
+              imgs.map(img =>
+                img.complete
+                  ? Promise.resolve()
+                  : new Promise(res => { img.onload = res; img.onerror = res; })
+              )
+            );
+
+            // Ambil tiap halaman (<section class="docx">) hasil render Word
+            let pageEls = Array.from(renderHost.querySelectorAll('section.docx'));
+            if (!pageEls.length) {
+              pageEls = [renderHost];
+            }
+
+            const pdfDoc = await window.PDFLib.PDFDocument.create();
+            docxPreview.innerHTML = '';
+            const previewFrag = document.createDocumentFragment();
+
+            for (let i = 0; i < pageEls.length; i++) {
+              const el = pageEls[i];
+              const pct = 25 + Math.round(((i + 1) / pageEls.length) * 65);
+              setP(pct, `Merender halaman ${i + 1} dari ${pageEls.length}...`);
+
+              // Pastikan tidak ada bayangan/margin pembungkus yang ikut terpotret
+              el.style.boxShadow = 'none';
+              el.style.margin = '0';
+
+              const canvas = await window.html2canvas(el, {
+                scale: 2,
+                useCORS: true,
+                allowTaint: true,
+                backgroundColor: '#ffffff',
+                logging: false
+              });
+
+              const jpgBlob = await new Promise(resolve =>
+                canvas.toBlob(resolve, 'image/jpeg', 0.94)
+              );
+              const jpgBytes = await jpgBlob.arrayBuffer();
+              const jpgImage = await pdfDoc.embedJpg(jpgBytes);
+
+              // Konversi ukuran piksel layar (96 DPI) ke poin PDF (72 DPI) agar A4/Letter/Landscape persis
+              const pageW = Math.max(200, el.offsetWidth * 0.75);
+              const pageH = Math.max(200, el.offsetHeight * 0.75);
+              const page = pdfDoc.addPage([pageW, pageH]);
+              page.drawImage(jpgImage, { x: 0, y: 0, width: pageW, height: pageH });
+
+              // Tambahkan pratinjau halaman di panel hasil
+              const thumb = document.createElement('img');
+              thumb.src = canvas.toDataURL('image/jpeg', 0.7);
+              thumb.alt = `Halaman ${i + 1}`;
+              thumb.style.cssText =
+                'width:100%;display:block;margin-bottom:10px;border:1px solid #cbd5e1;border-radius:4px;background:#fff;';
+              previewFrag.appendChild(thumb);
+            }
+
+            setP(95, 'Menyusun file PDF akhir...');
+            const pdfBytes = await pdfDoc.save();
+            const pdfBlob = new Blob([pdfBytes], { type: 'application/pdf' });
+
+            docxPreview.appendChild(previewFrag);
+            docxPreview.classList.remove('hidden');
+            showDocxResult(
+              pdfBlob,
+              docxFile.size,
+              `${baseName}.pdf`,
+              `${pageEls.length} halaman (Layout Asli)`
+            );
+            docxBanner.innerHTML = `&#10004; ${pageEls.length} halaman Word berhasil dikonversi ke PDF sesuai format asli!`;
+          } finally {
+            renderHost.remove();
+            styleHost.remove();
+          }
         } else {
           if (!window.mammoth) throw new Error('Library Mammoth belum termuat.');
           setP(40, 'Mengekstrak teks dokumen...');
