@@ -1,6 +1,6 @@
 {
-  "name": "FileTools PWA — Konversi & Kompresi Lokal",
-  "short_name": "FileTools",
+  "name": "Convertools — Konversi & Kompresi Lokal",
+  "short_name": "Convertools",
   "description": "Kompresi dan konversi Gambar, PDF, Word (DOCX), dan PowerPoint (PPTX) 100% offline di browser.",
   "start_url": "./index.html",
   "scope": "./",
