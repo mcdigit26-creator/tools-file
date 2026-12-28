@@ -302,6 +302,7 @@
   let activePrintBaseName = 'dokumen';
   let activePrintFileRef = null;
   let activePrintKopStats = null;
+  let activePrintFmtStats = null;
 
   function escapeHtmlTitle(str) {
     return String(str || 'dokumen')
@@ -319,6 +320,7 @@
     activePrintFileRef = null;
     activePrintBaseName = 'dokumen';
     activePrintKopStats = null;
+    activePrintFmtStats = null;
     if (docxPrintPdfBtn) docxPrintPdfBtn.classList.add('hidden');
   }
 
@@ -407,39 +409,916 @@
     iframeDoc.head.appendChild(printStyle);
   }
 
-  async function readDocxSectionMarginsPx(arrayBuffer) {
-    if (!window.JSZip) return [];
+  // Pemetaan nama font Word -> fallback ber-metrik setara agar lebar baris/titik akurat
+  const DOCX_FONT_MAP = {
+    'aptos display': ['Aptos Display', 'Calibri', 'Carlito', 'Arimo', 'Arial', 'sans-serif'],
+    'aptos narrow': ['Aptos Narrow', 'Calibri', 'Carlito', 'Arimo', 'Arial', 'sans-serif'],
+    'aptos': ['Aptos', 'Calibri', 'Carlito', 'Arimo', 'Arial', 'sans-serif'],
+    'calibri light': ['Calibri Light', 'Calibri', 'Carlito', 'Arial', 'sans-serif'],
+    'calibri': ['Calibri', 'Carlito', 'Arial', 'sans-serif'],
+    'segoe ui': ['Segoe UI', 'Calibri', 'Carlito', 'Arial', 'sans-serif'],
+    'arial': ['Arial', 'Arimo', 'sans-serif'],
+    'helvetica': ['Helvetica', 'Arial', 'Arimo', 'sans-serif'],
+    'verdana': ['Verdana', 'Arimo', 'Arial', 'sans-serif'],
+    'tahoma': ['Tahoma', 'Arimo', 'Arial', 'sans-serif'],
+    'cambria': ['Cambria', 'Caladea', 'Georgia', 'serif'],
+    'times new roman': ['Times New Roman', 'Tinos', 'serif'],
+    'georgia': ['Georgia', 'Caladea', 'serif']
+  };
+
+  const SANS_FONT_RE = /(calibri|aptos|arial|helvetica|segoe ui|verdana|tahoma|roboto|open sans|lato|inter|candara|corbel|trebuchet|century gothic|franklin gothic|bahnschrift)/i;
+
+  function formatFontToken(name) {
+    return /\s/.test(name) ? `'${name}'` : name;
+  }
+
+  function splitFontList(val) {
+    const out = [];
+    let cur = '';
+    let quote = '';
+    for (let i = 0; i < val.length; i++) {
+      const ch = val[i];
+      if (quote) {
+        cur += ch;
+        if (ch === quote && val[i - 1] !== '\\') quote = '';
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+        cur += ch;
+      } else if (ch === ',') {
+        if (cur.trim()) out.push(cur.trim());
+        cur = '';
+      } else {
+        cur += ch;
+      }
+    }
+    if (cur.trim()) out.push(cur.trim());
+    return out;
+  }
+
+  function rewriteFontFamilyValue(val, remapTimesToFont) {
+    const tokens = splitFontList(val);
+    const expanded = [];
+    const seen = new Set();
+    const pushUnique = (name) => {
+      const key = name.trim().toLowerCase();
+      if (!key || seen.has(key)) return;
+      seen.add(key);
+      const isGeneric = /^(sans-serif|serif|monospace|cursive|fantasy|system-ui)$/i.test(name.trim());
+      expanded.push(isGeneric ? name.trim().toLowerCase() : formatFontToken(name.trim()));
+    };
+
+    tokens.forEach(tok => {
+      if (/^var\(/i.test(tok) || /^(inherit|initial|unset|revert)$/i.test(tok)) {
+        if (!seen.has(tok.toLowerCase())) {
+          seen.add(tok.toLowerCase());
+          expanded.push(tok);
+        }
+        return;
+      }
+      const clean = tok.replace(/^['"]|['"]$/g, '').trim();
+      const lower = clean.toLowerCase();
+      if (lower === 'times new roman' && remapTimesToFont) {
+        const mapped = DOCX_FONT_MAP[remapTimesToFont.toLowerCase()];
+        if (mapped) {
+          mapped.forEach(pushUnique);
+        } else {
+          pushUnique(remapTimesToFont);
+          pushUnique('Carlito');
+          pushUnique('Arial');
+          pushUnique('sans-serif');
+        }
+        return;
+      }
+      const mapped = DOCX_FONT_MAP[lower];
+      if (mapped) {
+        mapped.forEach(pushUnique);
+      } else {
+        pushUnique(clean);
+      }
+    });
+
+    return expanded.join(', ');
+  }
+
+  function patchFontDeclarationsInCss(cssText, remapTimesToFont) {
+    // Lindungi blok @font-face agar descriptor font-family di dalamnya tetap tunggal & valid
+    const fontFaceBlocks = [];
+    const safeCss = cssText.replace(/@font-face\s*\{[^{}]*\}/gi, (m) => {
+      const token = `__CTX_FF_${fontFaceBlocks.length}__`;
+      fontFaceBlocks.push(m);
+      return token;
+    });
+    const patched = safeCss.replace(
+      /(font-family|--docx-[a-z0-9_-]*font[a-z0-9_-]*)\s*:\s*([^;{}]+?)(\s*!important)?(?=[;}])/gi,
+      (full, prop, value, imp) => {
+        const nextVal = rewriteFontFamilyValue(value.trim(), remapTimesToFont);
+        return `${prop}: ${nextVal}${imp || ''}`;
+      }
+    );
+    return patched.replace(/__CTX_FF_(\d+)__/g, (_, idx) => fontFaceBlocks[Number(idx)]);
+  }
+
+  function mapWordJcToCss(val) {
+    if (!val) return null;
+    const v = String(val).toLowerCase().trim();
+    if (v === 'left' || v === 'start') return 'left';
+    if (v === 'right' || v === 'end') return 'right';
+    if (v === 'center') return 'center';
+    if (v === 'both' || v === 'distribute' || v === 'thaidistribute' ||
+        v === 'mediumkashida' || v === 'highkashida' || v === 'lowkashida') return 'justify';
+    return null;
+  }
+
+  function parseBoolAttr(val) {
+    if (val === null || val === undefined) return null;
+    const v = String(val).toLowerCase().trim();
+    if (v === '1' || v === 'true' || v === 'on') return true;
+    if (v === '0' || v === 'false' || v === 'off') return false;
+    return null;
+  }
+
+  function normDocxText(str) {
+    return String(str || '').replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+
+  function getXmlChild(parent, localName) {
+    if (!parent) return null;
+    for (let i = 0; i < parent.children.length; i++) {
+      if (parent.children[i].localName === localName) return parent.children[i];
+    }
+    return null;
+  }
+
+  function getXmlChildren(parent, localName) {
+    if (!parent) return [];
+    const res = [];
+    for (let i = 0; i < parent.children.length; i++) {
+      if (parent.children[i].localName === localName) res.push(parent.children[i]);
+    }
+    return res;
+  }
+
+  function getWAttr(el, name, W_NS) {
+    if (!el) return null;
+    const v = el.getAttribute(`w:${name}`);
+    if (v !== null) return v;
+    const vNs = el.getAttributeNS(W_NS, name);
+    if (vNs !== null && vNs !== '') return vNs;
+    return el.getAttribute(name);
+  }
+
+  function extractParaTextFromXml(pNode) {
+    const tNodes = pNode.getElementsByTagName('*');
+    let out = '';
+    for (let i = 0; i < tNodes.length; i++) {
+      const ln = tNodes[i].localName;
+      if (ln === 't') out += tNodes[i].textContent || '';
+      else if (ln === 'tab') out += ' ';
+      else if (ln === 'br') out += ' ';
+    }
+    return normDocxText(out);
+  }
+
+  function resolveRFontsNode(rFonts, themeFonts, W_NS) {
+    if (!rFonts) return null;
+    const asciiTheme = getWAttr(rFonts, 'asciiTheme', W_NS) || getWAttr(rFonts, 'hAnsiTheme', W_NS);
+    if (asciiTheme && themeFonts) {
+      const key = asciiTheme.toLowerCase();
+      if (key.includes('major') && themeFonts.major) return themeFonts.major;
+      if (key.includes('minor') && themeFonts.minor) return themeFonts.minor;
+    }
+    const ascii = getWAttr(rFonts, 'ascii', W_NS) || getWAttr(rFonts, 'hAnsi', W_NS);
+    return ascii ? ascii.trim() : null;
+  }
+
+  function parseCnfFlags(cnfEl, W_NS) {
+    if (!cnfEl) return {};
+    const flags = {};
+    const val = getWAttr(cnfEl, 'val', W_NS);
+    const bitNames = [
+      'firstRow', 'lastRow', 'firstCol', 'lastCol',
+      'band1Vert', 'band2Vert', 'band1Horz', 'band2Horz',
+      'neCell', 'nwCell', 'seCell', 'swCell'
+    ];
+    if (val && /^[01]{12}$/.test(val)) {
+      bitNames.forEach((name, idx) => {
+        if (val[idx] === '1') flags[name] = true;
+      });
+    }
+    const attrMap = {
+      firstRow: 'firstRow',
+      lastRow: 'lastRow',
+      firstColumn: 'firstCol',
+      lastColumn: 'lastCol',
+      oddVBand: 'band1Vert',
+      evenVBand: 'band2Vert',
+      oddHBand: 'band1Horz',
+      evenHBand: 'band2Horz',
+      firstRowFirstColumn: 'nwCell',
+      firstRowLastColumn: 'neCell',
+      lastRowFirstColumn: 'swCell',
+      lastRowLastColumn: 'seCell'
+    };
+    Object.keys(attrMap).forEach(attr => {
+      const b = parseBoolAttr(getWAttr(cnfEl, attr, W_NS));
+      if (b === true) flags[attrMap[attr]] = true;
+    });
+    return flags;
+  }
+
+  function parseTblLook(tblLookEl, W_NS) {
+    const look = { firstRow: false, lastRow: false, firstCol: false, lastCol: false, hBand: false, vBand: false };
+    if (!tblLookEl) return look;
+
+    const hexVal = getWAttr(tblLookEl, 'val', W_NS);
+    if (hexVal && /^[0-9a-fA-F]{1,4}$/.test(hexVal)) {
+      const mask = parseInt(hexVal, 16);
+      look.firstRow = !!(mask & 0x0020);
+      look.lastRow = !!(mask & 0x0040);
+      look.firstCol = !!(mask & 0x0080);
+      look.lastCol = !!(mask & 0x0100);
+      look.hBand = !(mask & 0x0200);
+      look.vBand = !(mask & 0x0400);
+    }
+
+    const fr = parseBoolAttr(getWAttr(tblLookEl, 'firstRow', W_NS));
+    const lr = parseBoolAttr(getWAttr(tblLookEl, 'lastRow', W_NS));
+    const fc = parseBoolAttr(getWAttr(tblLookEl, 'firstColumn', W_NS));
+    const lc = parseBoolAttr(getWAttr(tblLookEl, 'lastColumn', W_NS));
+    const noHB = parseBoolAttr(getWAttr(tblLookEl, 'noHBand', W_NS));
+    const noVB = parseBoolAttr(getWAttr(tblLookEl, 'noVBand', W_NS));
+    if (fr !== null) look.firstRow = fr;
+    if (lr !== null) look.lastRow = lr;
+    if (fc !== null) look.firstCol = fc;
+    if (lc !== null) look.lastCol = lc;
+    if (noHB !== null) look.hBand = !noHB;
+    if (noVB !== null) look.vBand = !noVB;
+
+    return look;
+  }
+
+  // Baca margin halaman, font tema/default, alignment paragraf & seluruh tabel langsung dari XML .docx
+  async function readDocxFormattingModel(arrayBuffer) {
+    const model = {
+      sectionMargins: [],
+      themeFonts: { major: null, minor: null },
+      docDefaultFont: null,
+      docDefaultFontSizePt: null,
+      explicitTimesNewRomanUsed: false,
+      tables: [],
+      bodyParas: []
+    };
+    if (!window.JSZip) return model;
+
     try {
       const zip = await window.JSZip.loadAsync(arrayBuffer.slice(0));
-      const docEntry = zip.file('word/document.xml');
-      if (!docEntry) return [];
-      const xmlText = await docEntry.async('text');
       const parser = new DOMParser();
-      const doc = parser.parseFromString(xmlText, 'application/xml');
       const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
-      const sectNodes = Array.from(doc.getElementsByTagName('*')).filter(el => el.localName === 'sectPr');
       const twipToPx = (val) => {
         const n = parseFloat(val);
-        return Number.isFinite(n) ? (n / 1440) * 96 : null; // 1 in = 1440 twips = 96 px
+        return Number.isFinite(n) ? (n / 1440) * 96 : null;
       };
-      const getAttr = (el, name) =>
-        el.getAttribute(`w:${name}`) || el.getAttributeNS(W_NS, name) || el.getAttribute(name);
 
-      return sectNodes.map(sect => {
-        const pgMar = Array.from(sect.children).find(c => c.localName === 'pgMar');
+      // 1. Baca theme1.xml (majorFont / minorFont)
+      const themeEntry = zip.file('word/theme/theme1.xml');
+      if (themeEntry) {
+        const themeDoc = parser.parseFromString(await themeEntry.async('text'), 'application/xml');
+        const allNodes = themeDoc.getElementsByTagName('*');
+        for (let i = 0; i < allNodes.length; i++) {
+          const el = allNodes[i];
+          if (el.localName === 'majorFont') {
+            const latin = getXmlChild(el, 'latin');
+            if (latin && latin.getAttribute('typeface')) model.themeFonts.major = latin.getAttribute('typeface').trim();
+          } else if (el.localName === 'minorFont') {
+            const latin = getXmlChild(el, 'latin');
+            if (latin && latin.getAttribute('typeface')) model.themeFonts.minor = latin.getAttribute('typeface').trim();
+          }
+        }
+      }
+
+      // 2. Baca styles.xml (docDefaults, pStyle/tblStyle, basedOn, tblStylePr)
+      const stylesById = new Map();
+      let defaultParaStyleId = null;
+      let defaultTableStyleId = null;
+      let docDefJc = null;
+      let docDefBidi = false;
+      let docDefFont = null;
+      let docDefSzPt = null;
+
+      const stylesEntry = zip.file('word/styles.xml');
+      if (stylesEntry) {
+        const stylesDoc = parser.parseFromString(await stylesEntry.async('text'), 'application/xml');
+        const docDefaults = getXmlChild(stylesDoc.documentElement, 'docDefaults');
+        if (docDefaults) {
+          const pDef = getXmlChild(getXmlChild(docDefaults, 'pPrDefault'), 'pPr');
+          if (pDef) {
+            const jcEl = getXmlChild(pDef, 'jc');
+            if (jcEl) docDefJc = mapWordJcToCss(getWAttr(jcEl, 'val', W_NS));
+            const bidiEl = getXmlChild(pDef, 'bidi');
+            if (bidiEl) docDefBidi = parseBoolAttr(getWAttr(bidiEl, 'val', W_NS)) !== false;
+          }
+          const rDef = getXmlChild(getXmlChild(docDefaults, 'rPrDefault'), 'rPr');
+          if (rDef) {
+            const rFonts = getXmlChild(rDef, 'rFonts');
+            if (rFonts) {
+              docDefFont = resolveRFontsNode(rFonts, model.themeFonts, W_NS);
+            }
+            const szEl = getXmlChild(rDef, 'sz');
+            if (szEl) {
+              const halfPt = parseFloat(getWAttr(szEl, 'val', W_NS));
+              if (Number.isFinite(halfPt) && halfPt > 0) docDefSzPt = halfPt / 2;
+            }
+          }
+        }
+
+        const styleNodes = getXmlChildren(stylesDoc.documentElement, 'style');
+        styleNodes.forEach(st => {
+          const id = getWAttr(st, 'styleId', W_NS);
+          if (!id) return;
+          const type = (getWAttr(st, 'type', W_NS) || '').toLowerCase();
+          const isDef = parseBoolAttr(getWAttr(st, 'default', W_NS)) === true;
+          const basedOnEl = getXmlChild(st, 'basedOn');
+          const basedOn = basedOnEl ? getWAttr(basedOnEl, 'val', W_NS) : null;
+          const pPr = getXmlChild(st, 'pPr');
+          const rPr = getXmlChild(st, 'rPr');
+
+          let jc = null;
+          let bidi = null;
+          if (pPr) {
+            const jcEl = getXmlChild(pPr, 'jc');
+            if (jcEl) jc = mapWordJcToCss(getWAttr(jcEl, 'val', W_NS));
+            const bidiEl = getXmlChild(pPr, 'bidi');
+            if (bidiEl) bidi = parseBoolAttr(getWAttr(bidiEl, 'val', W_NS)) !== false;
+          }
+
+          let font = null;
+          let szPt = null;
+          if (rPr) {
+            const rFonts = getXmlChild(rPr, 'rFonts');
+            if (rFonts) font = resolveRFontsNode(rFonts, model.themeFonts, W_NS);
+            const szEl = getXmlChild(rPr, 'sz');
+            if (szEl) {
+              const halfPt = parseFloat(getWAttr(szEl, 'val', W_NS));
+              if (Number.isFinite(halfPt) && halfPt > 0) szPt = halfPt / 2;
+            }
+          }
+
+          const tblStylePr = {};
+          if (type === 'table') {
+            getXmlChildren(st, 'tblStylePr').forEach(cond => {
+              const cType = getWAttr(cond, 'type', W_NS);
+              if (!cType) return;
+              const cpPr = getXmlChild(cond, 'pPr');
+              if (cpPr) {
+                const cJcEl = getXmlChild(cpPr, 'jc');
+                const cBidiEl = getXmlChild(cpPr, 'bidi');
+                tblStylePr[cType] = {
+                  jc: cJcEl ? mapWordJcToCss(getWAttr(cJcEl, 'val', W_NS)) : null,
+                  bidi: cBidiEl ? parseBoolAttr(getWAttr(cBidiEl, 'val', W_NS)) !== false : null
+                };
+              }
+            });
+          }
+
+          stylesById.set(id, { id, type, isDef, basedOn, jc, bidi, font, szPt, tblStylePr });
+          if (type === 'paragraph' && isDef) defaultParaStyleId = id;
+          if (type === 'table' && isDef) defaultTableStyleId = id;
+        });
+      }
+
+      const resolveStyleProp = (styleId, prop) => {
+        const visited = new Set();
+        let cur = styleId;
+        while (cur && !visited.has(cur)) {
+          visited.add(cur);
+          const s = stylesById.get(cur);
+          if (!s) break;
+          if (s[prop] !== null && s[prop] !== undefined) return s[prop];
+          cur = s.basedOn;
+        }
+        return null;
+      };
+
+      const resolveTableCondJc = (tblStyleId, activeTypes) => {
+        const visited = new Set();
+        let cur = tblStyleId;
+        while (cur && !visited.has(cur)) {
+          visited.add(cur);
+          const s = stylesById.get(cur);
+          if (!s) break;
+          for (const t of activeTypes) {
+            const entry = s.tblStylePr && s.tblStylePr[t];
+            if (entry && entry.jc) return entry.jc;
+          }
+          if (s.jc) return s.jc;
+          cur = s.basedOn;
+        }
+        return null;
+      };
+
+      model.docDefaultFont =
+        resolveStyleProp(defaultParaStyleId, 'font') ||
+        docDefFont ||
+        model.themeFonts.minor ||
+        null;
+      model.docDefaultFontSizePt =
+        resolveStyleProp(defaultParaStyleId, 'szPt') ||
+        docDefSzPt ||
+        null;
+
+      // 3. Baca document.xml (margin, deteksi explicit Times New Roman, paragraf body, & struktur tabel)
+      const docEntry = zip.file('word/document.xml');
+      if (!docEntry) return model;
+      const doc = parser.parseFromString(await docEntry.async('text'), 'application/xml');
+
+      // Cek apakah Normal/run di document.xml benar-benar meminta Times New Roman (tanpa asciiTheme/hAnsiTheme)
+      if (model.docDefaultFont && /times new roman/i.test(model.docDefaultFont)) {
+        model.explicitTimesNewRomanUsed = true;
+      }
+      if (!model.explicitTimesNewRomanUsed) {
+        const allRF = doc.getElementsByTagName('*');
+        for (let i = 0; i < allRF.length; i++) {
+          if (allRF[i].localName === 'rFonts') {
+            const asc = getWAttr(allRF[i], 'ascii', W_NS) || '';
+            const hAnsi = getWAttr(allRF[i], 'hAnsi', W_NS) || '';
+            const ascTh = getWAttr(allRF[i], 'asciiTheme', W_NS) || '';
+            const hTh = getWAttr(allRF[i], 'hAnsiTheme', W_NS) || '';
+            if ((/times new roman/i.test(asc) && !ascTh) || (/times new roman/i.test(hAnsi) && !hTh)) {
+              model.explicitTimesNewRomanUsed = true;
+              break;
+            }
+          }
+        }
+      }
+
+      // Margin section (w:pgMar)
+      const sectNodes = Array.from(doc.getElementsByTagName('*')).filter(el => el.localName === 'sectPr');
+      model.sectionMargins = sectNodes.map(sect => {
+        const pgMar = getXmlChild(sect, 'pgMar');
         if (!pgMar) return null;
         return {
-          top: twipToPx(getAttr(pgMar, 'top')),
-          right: twipToPx(getAttr(pgMar, 'right')),
-          bottom: twipToPx(getAttr(pgMar, 'bottom')),
-          left: twipToPx(getAttr(pgMar, 'left')),
-          header: twipToPx(getAttr(pgMar, 'header')),
-          footer: twipToPx(getAttr(pgMar, 'footer'))
+          top: twipToPx(getWAttr(pgMar, 'top', W_NS)),
+          right: twipToPx(getWAttr(pgMar, 'right', W_NS)),
+          bottom: twipToPx(getWAttr(pgMar, 'bottom', W_NS)),
+          left: twipToPx(getWAttr(pgMar, 'left', W_NS)),
+          header: twipToPx(getWAttr(pgMar, 'header', W_NS)),
+          footer: twipToPx(getWAttr(pgMar, 'footer', W_NS))
         };
       });
+
+      const resolveParaAlign = (pNode, tblContext) => {
+        const pPr = getXmlChild(pNode, 'pPr');
+        let directJc = null;
+        let pStyleId = null;
+        let directBidi = null;
+
+        if (pPr) {
+          const jcEl = getXmlChild(pPr, 'jc');
+          if (jcEl) directJc = mapWordJcToCss(getWAttr(jcEl, 'val', W_NS));
+          const pStyleEl = getXmlChild(pPr, 'pStyle');
+          if (pStyleEl) pStyleId = getWAttr(pStyleEl, 'val', W_NS);
+          const bidiEl = getXmlChild(pPr, 'bidi');
+          if (bidiEl) directBidi = parseBoolAttr(getWAttr(bidiEl, 'val', W_NS)) !== false;
+        }
+
+        if (directJc) return { align: directJc, explicit: true };
+
+        const fromPStyle = resolveStyleProp(pStyleId || defaultParaStyleId, 'jc');
+        // Untuk tabel, cnf/tblStylePr punya prioritas di atas default Normal jika pStyle tidak diset atau sama dgn default
+        if (pStyleId && pStyleId !== defaultParaStyleId && fromPStyle) {
+          return { align: fromPStyle, explicit: true };
+        }
+
+        if (tblContext && tblContext.tblStyleId) {
+          const fromTblStyle = resolveTableCondJc(tblContext.tblStyleId, tblContext.activeTypes);
+          if (fromTblStyle) return { align: fromTblStyle, explicit: true };
+        }
+
+        if (fromPStyle) return { align: fromPStyle, explicit: false };
+        if (docDefJc) return { align: docDefJc, explicit: false };
+
+        const isBidi = directBidi !== null ? directBidi
+          : (resolveStyleProp(pStyleId || defaultParaStyleId, 'bidi') ?? docDefBidi);
+        return { align: isBidi ? 'right' : 'left', explicit: false };
+      };
+
+      const parseXmlTable = (tblNode) => {
+        const tblPr = getXmlChild(tblNode, 'tblPr');
+        let tblJc = null;
+        let tblStyleId = defaultTableStyleId;
+        let tblLook = parseTblLook(null, W_NS);
+
+        if (tblPr) {
+          const jcEl = getXmlChild(tblPr, 'jc');
+          if (jcEl) tblJc = mapWordJcToCss(getWAttr(jcEl, 'val', W_NS));
+          const tsEl = getXmlChild(tblPr, 'tblStyle');
+          if (tsEl) tblStyleId = getWAttr(tsEl, 'val', W_NS) || defaultTableStyleId;
+          const lookEl = getXmlChild(tblPr, 'tblLook');
+          if (lookEl) tblLook = parseTblLook(lookEl, W_NS);
+        }
+
+        const trNodes = getXmlChildren(tblNode, 'tr');
+        const totalRows = trNodes.length;
+        const rows = [];
+
+        // Hitung total kolom grid dari tblGrid atau baris pertama
+        const tblGrid = getXmlChild(tblNode, 'tblGrid');
+        let totalCols = tblGrid ? getXmlChildren(tblGrid, 'gridCol').length : 0;
+        if (!totalCols && trNodes[0]) {
+          totalCols = getXmlChildren(trNodes[0], 'tc').reduce((sum, tc) => {
+            const gs = getXmlChild(getXmlChild(tc, 'tcPr'), 'gridSpan');
+            return sum + (gs ? Math.max(1, parseInt(getWAttr(gs, 'val', W_NS), 10) || 1) : 1);
+          }, 0);
+        }
+
+        trNodes.forEach((trNode, rIdx) => {
+          const trPr = getXmlChild(trNode, 'trPr');
+          const trCnf = parseCnfFlags(getXmlChild(trPr, 'cnfStyle'), W_NS);
+          const isHeaderRow = !!getXmlChild(trPr, 'tblHeader') || (tblLook.firstRow && rIdx === 0);
+          const tcNodes = getXmlChildren(trNode, 'tc');
+          const cells = [];
+          let colCursor = 0;
+
+          tcNodes.forEach(tcNode => {
+            const tcPr = getXmlChild(tcNode, 'tcPr');
+            const gsEl = getXmlChild(tcPr, 'gridSpan');
+            const span = gsEl ? Math.max(1, parseInt(getWAttr(gsEl, 'val', W_NS), 10) || 1) : 1;
+            const vmEl = getXmlChild(tcPr, 'vMerge');
+            const isVMergeCont = vmEl && (getWAttr(vmEl, 'val', W_NS) || '').toLowerCase() !== 'restart';
+
+            const curCol = colCursor;
+            colCursor += span;
+            if (isVMergeCont) return; // HTML rowspan menyembunyikan <td> lanjutan
+
+            const tcCnf = Object.assign({}, trCnf, parseCnfFlags(getXmlChild(tcPr, 'cnfStyle'), W_NS));
+            const flags = {
+              firstRow: tcCnf.firstRow || isHeaderRow,
+              lastRow: tcCnf.lastRow || (tblLook.lastRow && rIdx === totalRows - 1),
+              firstCol: tcCnf.firstCol || (tblLook.firstCol && curCol === 0),
+              lastCol: tcCnf.lastCol || (tblLook.lastCol && totalCols > 0 && curCol + span >= totalCols),
+              band1Horz: tcCnf.band1Horz || false,
+              band2Horz: tcCnf.band2Horz || false,
+              band1Vert: tcCnf.band1Vert || false,
+              band2Vert: tcCnf.band2Vert || false,
+              nwCell: tcCnf.nwCell || false,
+              neCell: tcCnf.neCell || false,
+              swCell: tcCnf.swCell || false,
+              seCell: tcCnf.seCell || false
+            };
+
+            if (!tcCnf.nwCell && flags.firstRow && flags.firstCol) flags.nwCell = true;
+            if (!tcCnf.neCell && flags.firstRow && flags.lastCol) flags.neCell = true;
+            if (!tcCnf.swCell && flags.lastRow && flags.firstCol) flags.swCell = true;
+            if (!tcCnf.seCell && flags.lastRow && flags.lastCol) flags.seCell = true;
+
+            if (tblLook.hBand && !flags.firstRow && !flags.lastRow && !flags.band1Horz && !flags.band2Horz) {
+              const effR = rIdx - (tblLook.firstRow ? 1 : 0);
+              if (effR % 2 === 0) flags.band1Horz = true;
+              else flags.band2Horz = true;
+            }
+            if (tblLook.vBand && !flags.firstCol && !flags.lastCol && !flags.band1Vert && !flags.band2Vert) {
+              const effC = curCol - (tblLook.firstCol ? 1 : 0);
+              if (effC % 2 === 0) flags.band1Vert = true;
+              else flags.band2Vert = true;
+            }
+
+            // Urutan prioritas kondisional tabel OOXML
+            const activeTypes = [];
+            ['nwCell', 'neCell', 'swCell', 'seCell', 'firstRow', 'lastRow', 'firstCol', 'lastCol', 'band1Vert', 'band2Vert', 'band1Horz', 'band2Horz'].forEach(k => {
+              if (flags[k]) activeTypes.push(k);
+            });
+            activeTypes.push('wholeTable');
+
+            const tblContext = { tblStyleId, activeTypes };
+            const paras = [];
+            const nestedTables = [];
+
+            Array.from(tcNode.children).forEach(ch => {
+              if (ch.localName === 'p') {
+                const text = extractParaTextFromXml(ch);
+                const resolved = resolveParaAlign(ch, tblContext);
+                paras.push({ text, align: resolved.align, explicit: resolved.explicit });
+              } else if (ch.localName === 'tbl') {
+                nestedTables.push(parseXmlTable(ch));
+              }
+            });
+
+            cells.push({
+              span,
+              paras,
+              nestedTables,
+              text: normDocxText(paras.map(p => p.text).join(' '))
+            });
+          });
+
+          rows.push({
+            cells,
+            text: normDocxText(cells.map(c => c.text).join(' '))
+          });
+        });
+
+        return { tblJc, tblStyleId, rows };
+      };
+
+      const bodyNode = getXmlChild(doc.documentElement, 'body');
+      if (bodyNode) {
+        Array.from(bodyNode.children).forEach(ch => {
+          if (ch.localName === 'tbl') {
+            model.tables.push(parseXmlTable(ch));
+          } else if (ch.localName === 'p') {
+            const text = extractParaTextFromXml(ch);
+            if (text) {
+              const resolved = resolveParaAlign(ch, null);
+              model.bodyParas.push({ text, align: resolved.align, explicit: resolved.explicit });
+            }
+          }
+        });
+      }
     } catch (e) {
-      return [];
+      console.warn('[Convertools DOCX v5] Pembacaan XML tambahan dilewati:', e);
     }
+
+    return model;
+  }
+
+  function getDirectDomTableRows(tblEl) {
+    const rows = [];
+    Array.from(tblEl.children).forEach(ch => {
+      const tag = (ch.tagName || '').toLowerCase();
+      if (tag === 'tr') rows.push(ch);
+      else if (tag === 'thead' || tag === 'tbody' || tag === 'tfoot') {
+        Array.from(ch.children).forEach(sub => {
+          if ((sub.tagName || '').toLowerCase() === 'tr') rows.push(sub);
+        });
+      }
+    });
+    return rows;
+  }
+
+  function getDirectDomRowCells(trEl) {
+    return Array.from(trEl.children).filter(c => {
+      const tag = (c.tagName || '').toLowerCase();
+      return tag === 'td' || tag === 'th';
+    });
+  }
+
+  function getCellDomParagraphs(tdEl) {
+    const paras = [];
+    const walk = (node) => {
+      Array.from(node.children).forEach(ch => {
+        const tag = (ch.tagName || '').toLowerCase();
+        if (tag === 'table') return;
+        if (tag === 'p' || tag === 'li') {
+          paras.push(ch);
+          return;
+        }
+        walk(ch);
+      });
+    };
+    walk(tdEl);
+    return paras;
+  }
+
+  function matchXmlRowSlice(domRows, xmlTable, startOffset) {
+    if (!xmlTable || !domRows.length) return -1;
+    if (startOffset + domRows.length > xmlTable.rows.length) return -1;
+    const domTexts = domRows.map(r => normDocxText(r.textContent));
+    // Cocokkan teks baris non-kosong dari startOffset
+    let checks = 0;
+    let matches = 0;
+    for (let i = 0; i < domRows.length; i++) {
+      const dt = domTexts[i];
+      const xt = xmlTable.rows[startOffset + i].text;
+      if (!dt && !xt) continue;
+      checks++;
+      if (dt === xt || (dt.length >= 6 && xt.includes(dt.slice(0, 12))) || (xt.length >= 6 && dt.includes(xt.slice(0, 12)))) {
+        matches++;
+      }
+    }
+    if (checks === 0 || matches / checks >= 0.6) return startOffset;
+    return -1;
+  }
+
+  function applyXmlAlignmentToDomTable(domTbl, xmlTbl, rowOffset, rowCount, iframeWin, stats) {
+    // Putuskan pewarisan text-align: center/right dari <table> (bug klasik w:tblPr/w:jc="center" di docx-preview)
+    const tblCs = iframeWin.getComputedStyle(domTbl);
+    const tblInlineAlign = (domTbl.style.textAlign || '').toLowerCase();
+    const tblComputedAlign = (tblCs.textAlign || '').toLowerCase();
+
+    if (xmlTbl.tblJc === 'center' && tblCs.position !== 'absolute' && tblCs.position !== 'fixed') {
+      const curML = domTbl.style.marginLeft;
+      const curMR = domTbl.style.marginRight;
+      if (!curML && !curMR) {
+        domTbl.style.setProperty('margin-left', 'auto');
+        domTbl.style.setProperty('margin-right', 'auto');
+      }
+    } else if (xmlTbl.tblJc === 'right' && tblCs.position !== 'absolute' && tblCs.position !== 'fixed') {
+      if (!domTbl.style.marginLeft) {
+        domTbl.style.setProperty('margin-left', 'auto');
+        domTbl.style.setProperty('margin-right', '0px');
+      }
+    }
+
+    if (['center', 'right', 'end', 'justify'].includes(tblInlineAlign) ||
+        ['center', 'right', 'end', 'justify'].includes(tblComputedAlign)) {
+      domTbl.style.setProperty('text-align', 'left', 'important');
+    }
+
+    const domRows = getDirectDomTableRows(domTbl);
+    for (let r = 0; r < rowCount; r++) {
+      const domTr = domRows[r];
+      const xmlTr = xmlTbl.rows[rowOffset + r];
+      if (!domTr || !xmlTr) continue;
+
+      const domCells = getDirectDomRowCells(domTr);
+      const cellCount = Math.min(domCells.length, xmlTr.cells.length);
+      for (let c = 0; c < cellCount; c++) {
+        const domTd = domCells[c];
+        const xmlTd = xmlTr.cells[c];
+        const domParas = getCellDomParagraphs(domTd);
+        const xmlParas = xmlTd.paras;
+
+        const firstNonEmpty = xmlParas.find(p => p.text.length > 0) || xmlParas[0];
+        const cellDefaultAlign = firstNonEmpty ? firstNonEmpty.align : 'left';
+        domTd.style.setProperty('text-align', cellDefaultAlign, 'important');
+        stats.cells += 1;
+
+        if (domParas.length > 0 && xmlParas.length > 0) {
+          if (domParas.length === xmlParas.length) {
+            for (let p = 0; p < domParas.length; p++) {
+              domParas[p].style.setProperty('text-align', xmlParas[p].align, 'important');
+              stats.tableParas += 1;
+            }
+          } else {
+            // Cocokkan berdasarkan teks terlebih dulu; jika tak ketemu pakai align default sel
+            let pCursor = 0;
+            domParas.forEach(dp => {
+              const dt = normDocxText(dp.textContent);
+              let matched = null;
+              if (dt) {
+                for (let k = pCursor; k < xmlParas.length; k++) {
+                  if (xmlParas[k].text === dt) {
+                    matched = xmlParas[k];
+                    pCursor = k + 1;
+                    break;
+                  }
+                }
+              }
+              dp.style.setProperty('text-align', matched ? matched.align : cellDefaultAlign, 'important');
+              stats.tableParas += 1;
+            });
+          }
+        }
+
+        // Tangani tabel bersarang (nested table) di dalam sel
+        if (xmlTd.nestedTables && xmlTd.nestedTables.length) {
+          const domNested = Array.from(domTd.querySelectorAll('table')).filter(nt => nt.parentElement.closest('table') === domTbl);
+          const nCount = Math.min(domNested.length, xmlTd.nestedTables.length);
+          for (let nt = 0; nt < nCount; nt++) {
+            const nr = getDirectDomTableRows(domNested[nt]);
+            applyXmlAlignmentToDomTable(
+              domNested[nt],
+              xmlTd.nestedTables[nt],
+              0,
+              Math.min(nr.length, xmlTd.nestedTables[nt].rows.length),
+              iframeWin,
+              stats
+            );
+          }
+        }
+      }
+    }
+  }
+
+  // Terapkan pemetaan font Word (termasuk Aptos/Calibri/Carlito) dan pulihkan alignment tabel + paragraf asli XML
+  function applyDocxXmlFormatting(iframeDoc, iframeWin, pageEls, model) {
+    const stats = {
+      defaultFont: model.docDefaultFont,
+      defaultFontSizePt: model.docDefaultFontSizePt,
+      remapTimesToFont: null,
+      tablesMatched: 0,
+      cells: 0,
+      tableParas: 0,
+      bodyParasMatched: 0
+    };
+
+    const isSansDoc = !!(model.docDefaultFont && SANS_FONT_RE.test(model.docDefaultFont));
+    const remapTimesToFont = (isSansDoc && !model.explicitTimesNewRomanUsed)
+      ? model.docDefaultFont
+      : null;
+    stats.remapTimesToFont = remapTimesToFont;
+
+    // 1. Patch font-family di semua <style> dan atribut inline [style]
+    iframeDoc.querySelectorAll('style').forEach(st => {
+      if (!st.textContent) return;
+      if (/(font-family|--docx-[a-z0-9_-]*font)/i.test(st.textContent)) {
+        st.textContent = patchFontDeclarationsInCss(st.textContent, remapTimesToFont);
+      }
+    });
+    iframeDoc.querySelectorAll('[style]').forEach(el => {
+      const raw = el.getAttribute('style');
+      if (!raw) return;
+      if (/(font-family|--docx-[a-z0-9_-]*font)/i.test(raw)) {
+        el.setAttribute('style', patchFontDeclarationsInCss(raw, remapTimesToFont));
+      }
+    });
+
+    // Terapkan font dasar hasil XML ke body/mount agar tidak jatuh ke Times New Roman bawaan browser
+    if (model.docDefaultFont) {
+      const baseFontCss = rewriteFontFamilyValue(model.docDefaultFont, remapTimesToFont);
+      iframeDoc.body.style.fontFamily = baseFontCss;
+      const mount = iframeDoc.getElementById('docx-mount');
+      if (mount) mount.style.fontFamily = baseFontCss;
+      pageEls.forEach(sec => {
+        const curFF = iframeWin.getComputedStyle(sec).fontFamily || '';
+        if (isSansDoc && (!curFF || (/times new roman/i.test(curFF) && !model.explicitTimesNewRomanUsed))) {
+          sec.style.fontFamily = baseFontCss;
+        }
+        // Jika docx-preview menjatuhkan ukuran font default ke 12pt (16px) bawaan browser padahal XML berbeda
+        if (model.docDefaultFontSizePt && Math.abs(model.docDefaultFontSizePt - 12) >= 0.4) {
+          const curFsPx = parseFloat(iframeWin.getComputedStyle(sec).fontSize) || 0;
+          if (Math.abs(curFsPx - 16) <= 0.3) {
+            sec.style.fontSize = `${model.docDefaultFontSizePt}pt`;
+          }
+        }
+      });
+    }
+
+    // 2. Pulihkan alignment seluruh tabel body (di luar <header>/<footer>) secara aman lintas page break
+    const domTables = [];
+    pageEls.forEach(sec => {
+      Array.from(sec.querySelectorAll('table')).forEach(tbl => {
+        if (tbl.closest('header') || tbl.closest('footer')) return;
+        if (tbl.parentElement && tbl.parentElement.closest('table')) return;
+        domTables.push(tbl);
+      });
+    });
+
+    let tblCursor = 0;
+    let rowOffset = 0;
+    domTables.forEach(domTbl => {
+      const domRows = getDirectDomTableRows(domTbl);
+      if (!domRows.length) return;
+
+      // Selalu putuskan pewarisan text-align center dari <table> body meskipun pencocokan XML terlewat
+      const tblCs = iframeWin.getComputedStyle(domTbl);
+      if (['center', 'right', 'end', 'justify'].includes((tblCs.textAlign || '').toLowerCase())) {
+        if (tblCs.textAlign === 'center' && tblCs.position !== 'absolute' && !domTbl.style.marginLeft && !domTbl.style.marginRight) {
+          domTbl.style.setProperty('margin-left', 'auto');
+          domTbl.style.setProperty('margin-right', 'auto');
+        }
+        domTbl.style.setProperty('text-align', 'left', 'important');
+      }
+
+      let matchedIdx = -1;
+      let matchedOff = 0;
+      for (let t = tblCursor; t < model.tables.length; t++) {
+        const startOff = (t === tblCursor) ? rowOffset : 0;
+        const hit = matchXmlRowSlice(domRows, model.tables[t], startOff);
+        if (hit !== -1) {
+          matchedIdx = t;
+          matchedOff = hit;
+          break;
+        }
+      }
+
+      if (matchedIdx !== -1) {
+        const xmlTbl = model.tables[matchedIdx];
+        applyXmlAlignmentToDomTable(domTbl, xmlTbl, matchedOff, domRows.length, iframeWin, stats);
+        stats.tablesMatched += 1;
+        tblCursor = matchedIdx;
+        rowOffset = matchedOff + domRows.length;
+        if (rowOffset >= xmlTbl.rows.length) {
+          tblCursor = matchedIdx + 1;
+          rowOffset = 0;
+        }
+      }
+    });
+
+    // 3. Pulihkan alignment paragraf body (di luar <table>, <header>, <footer>) berdasarkan pencocokan teks
+    const domBodyParas = [];
+    pageEls.forEach(sec => {
+      Array.from(sec.querySelectorAll('p, li')).forEach(el => {
+        if (el.closest('table') || el.closest('header') || el.closest('footer')) return;
+        const t = normDocxText(el.textContent);
+        if (t) domBodyParas.push({ el, text: t });
+      });
+    });
+
+    let pIdx = 0;
+    domBodyParas.forEach(({ el, text }) => {
+      for (let k = pIdx; k < Math.min(model.bodyParas.length, pIdx + 8); k++) {
+        const xp = model.bodyParas[k];
+        if (xp.text === text || (text.length >= 12 && xp.text.startsWith(text)) || (xp.text.length >= 12 && text.startsWith(xp.text))) {
+          el.style.setProperty('text-align', xp.align, 'important');
+          stats.bodyParasMatched += 1;
+          if (xp.text === text) pIdx = k + 1;
+          break;
+        }
+      }
+    });
+
+    return stats;
   }
 
   function hasSiblingContentCell(cell, iframeWin) {
@@ -818,7 +1697,7 @@
   <title>${escapeHtmlTitle(baseName)}</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Carlito:ital,wght@0,400;0,700;1,400;1,700&family=Arimo:ital,wght@0,400;0,700;1,400;1,700&family=Tinos:ital,wght@0,400;0,700;1,400;1,700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Carlito:ital,wght@0,400;0,700;1,400;1,700&family=Arimo:ital,wght@0,400;0,700;1,400;1,700&family=Tinos:ital,wght@0,400;0,700;1,400;1,700&family=Caladea:ital,wght@0,400;0,700;1,400;1,700&display=swap" rel="stylesheet" />
   <style>
     html, body {
       margin: 0;
@@ -841,6 +1720,16 @@
     }
     img {
       max-width: none;
+    }
+    /* Cegah pewarisan text-align: center dari <table> ke sel isi (bug umum docx-preview) */
+    section.docx table,
+    section.docx thead,
+    section.docx tbody,
+    section.docx tfoot,
+    section.docx tr,
+    section.docx td,
+    section.docx th {
+      text-align: left;
     }
   </style>
 </head>
@@ -877,25 +1766,18 @@
         useBase64URL: true
       });
 
-      // Petakan font Word ke padanan metrik agar lebar baris & tabel lebih mendekati Word
-      const patchFonts = (css) => css
-        .replace(/(['"]?)Calibri\s+Light\1/gi, "'Calibri Light', 'Carlito'")
-        .replace(/(['"]?)Calibri\1(?!\s*(?:Light|Math))/gi, "'Calibri', 'Carlito'")
-        .replace(/(['"]?)Arial\1(?!\s*(?:Black|Narrow|Rounded))/gi, "'Arial', 'Arimo'")
-        .replace(/(['"]?)Times New Roman\1/gi, "'Times New Roman', 'Tinos'");
+      // Baca model XML asli Word (margin, font tema/default, alignment tabel & paragraf)
+      const fmtModel = await readDocxFormattingModel(arrayBuffer);
 
-      iframeDoc.querySelectorAll('style').forEach(st => {
-        if (st.textContent && /(calibri|arial|times new roman)/i.test(st.textContent)) {
-          st.textContent = patchFonts(st.textContent);
-        }
-      });
-      iframeDoc.querySelectorAll('[style]').forEach(el => {
-        const raw = el.getAttribute('style');
-        if (raw && /(calibri|arial|times new roman)/i.test(raw)) {
-          el.setAttribute('style', patchFonts(raw));
-        }
-      });
+      let pageEls = Array.from(iframeDoc.querySelectorAll('section.docx'));
+      if (!pageEls.length) {
+        pageEls = [mount];
+      }
 
+      // 1) Terapkan font & alignment asli XML dulu agar wrapping baris/tabel selesai sebelum menunggu font & hitung kop
+      const fmtStats = applyDocxXmlFormatting(iframeDoc, iframeWin, pageEls, fmtModel);
+
+      // 2) Tunggu font pengganti (Carlito/Arimo/Tinos/Caladea) & seluruh gambar selesai dimuat
       if (iframeDoc.fonts && iframeDoc.fonts.ready) {
         await Promise.race([
           iframeDoc.fonts.ready,
@@ -916,15 +1798,9 @@
         iframeWin.requestAnimationFrame(() => iframeWin.requestAnimationFrame(res))
       );
 
-      let pageEls = Array.from(iframeDoc.querySelectorAll('section.docx'));
-      if (!pageEls.length) {
-        pageEls = [mount];
-      }
-
-      // Rapikan margin kiri-kanan & atas-bawah apabila kop surat menggunakan gambar
-      const sectionMargins = await readDocxSectionMarginsPx(arrayBuffer);
-      const kopStats = normalizeKopSuratMargins(iframeDoc, iframeWin, pageEls, sectionMargins);
-      console.info('[Convertools DOCX v4] Kop surat:', kopStats);
+      // 3) Rapikan margin kiri-kanan & atas-bawah apabila kop surat menggunakan gambar
+      const kopStats = normalizeKopSuratMargins(iframeDoc, iframeWin, pageEls, fmtModel.sectionMargins);
+      console.info('[Convertools DOCX v5] Format & alignment:', fmtStats, '| Kop surat:', kopStats);
 
       await new Promise(res => iframeWin.requestAnimationFrame(res));
 
@@ -932,7 +1808,7 @@
       iframe.style.height = `${Math.max(1800, iframeDoc.body.scrollHeight + 160)}px`;
 
       injectVectorPrintStyles(iframe, pageEls);
-      return { iframe, iframeDoc, pageEls, kopStats };
+      return { iframe, iframeDoc, pageEls, kopStats, fmtStats };
     } catch (err) {
       iframe.remove();
       throw err;
@@ -1175,6 +2051,7 @@
         activePrintBaseName = baseName;
         activePrintFileRef = docxFile;
         activePrintKopStats = rendered.kopStats;
+        activePrintFmtStats = rendered.fmtStats;
         setP(100, 'Membuka dialog cetak PDF vektor...');
         docxProgWrap.classList.add('hidden');
         triggerIframePrint(activePrintIframe, activePrintBaseName);
@@ -1236,6 +2113,7 @@
             activePrintBaseName = baseName;
             activePrintFileRef = docxFile;
             activePrintKopStats = rendered.kopStats;
+            activePrintFmtStats = rendered.fmtStats;
           }
 
           const pdfDoc = await window.PDFLib.PDFDocument.create();
@@ -1314,10 +2192,15 @@
             `${baseName}.pdf`,
             `${pageEls.length} halaman (Layout Asli)`
           );
-          const kopNote = (activePrintKopStats && activePrintKopStats.adjusted > 0)
-            ? ` Kop surat dirapikan (${activePrintKopStats.adjusted}/${activePrintKopStats.found}).`
-            : '';
-          docxBanner.innerHTML = `&#10004; ${pageEls.length} halaman Word berhasil dikonversi ke PDF.${kopNote} Untuk teks yang bisa diseleksi, klik <strong>Cetak / Simpan PDF (Vektor)</strong> di bawah.`;
+          const notes = [];
+          if (activePrintKopStats && activePrintKopStats.adjusted > 0) {
+            notes.push(`kop ${activePrintKopStats.adjusted}/${activePrintKopStats.found}`);
+          }
+          if (activePrintFmtStats && (activePrintFmtStats.tablesMatched > 0 || activePrintFmtStats.bodyParasMatched > 0)) {
+            notes.push(`${activePrintFmtStats.tablesMatched} tabel`);
+          }
+          const fixNote = notes.length ? ` (dirapikan: ${notes.join(', ')})` : '';
+          docxBanner.innerHTML = `&#10004; ${pageEls.length} halaman Word berhasil dikonversi ke PDF${fixNote}. Untuk teks yang bisa diseleksi, klik <strong>Cetak / Simpan PDF (Vektor)</strong> di bawah.`;
         } else {
           if (!window.mammoth) throw new Error('Library Mammoth belum termuat.');
           setP(40, 'Mengekstrak teks dokumen...');
