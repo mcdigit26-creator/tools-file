@@ -360,6 +360,7 @@
               <button type="button" class="pill active" data-mode="compress">Kompres DOCX</button>
               <button type="button" class="pill" data-mode="to-pdf">DOCX &rarr; PDF</button>
               <button type="button" class="pill" data-mode="to-txt">DOCX &rarr; Teks / HTML</button>
+              <button type="button" class="pill" data-mode="merge">Gabung DOCX</button>
             </div>
           </div>
 
@@ -370,17 +371,10 @@
                 <div class="drop-icon">
                   <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
                 </div>
-                <p>Tarik &amp; lepas file <strong>.docx</strong> di sini, atau klik untuk memilih</p>
-                <small>Format teks &amp; tabel tetap utuh saat dikompres</small>
+                <p id="docx-drop-hint">Tarik &amp; lepas file <strong>.docx</strong> di sini, atau klik untuk memilih</p>
+                <small id="docx-drop-sub">Format teks &amp; tabel tetap utuh saat dikompres</small>
               </div>
-              <div id="docx-drop-selected" class="file-chip hidden">
-                <div class="file-badge-icon docx-badge">W</div>
-                <div class="file-meta">
-                  <strong id="docx-filename">-</strong>
-                  <span class="ready-badge">&#10004; File siap diproses</span>
-                </div>
-                <button type="button" id="docx-change-btn" class="btn-outline btn-xs">Ganti file</button>
-              </div>
+              <div id="docx-file-list" class="file-list hidden"></div>
               <input type="file" id="docx-input" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden />
             </div>
           </div>
@@ -410,6 +404,17 @@
               <p class="hint-text">Mengekstrak seluruh isi teks dokumen tanpa format yang berantakan.</p>
             </div>
 
+            <div id="docx-opt-merge" class="mode-options hidden">
+              <div class="toggle-row" style="margin: 0 0 0.5rem;">
+                <label class="toggle-item">
+                  <input type="checkbox" id="docx-page-break" checked />
+                  <span class="toggle-track"></span>
+                  <span>Pisahkan tiap dokumen di halaman baru (Page Break)</span>
+                </label>
+              </div>
+              <p class="hint-text">Pilih 2 atau lebih file .docx. Urutan penggabungan mengikuti daftar file di atas.</p>
+            </div>
+
             <button type="button" id="docx-process-btn" class="btn-primary btn-lg" disabled>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
               <span id="docx-process-label">Proses DOCX</span>
@@ -430,7 +435,7 @@
               <div class="empty-icon">
                 <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
               </div>
-              <p>Unggah file <strong>.docx</strong> untuk mengompres gambar di dalamnya atau mengonversi ke PDF / Teks.</p>
+              <p>Unggah file <strong>.docx</strong> untuk mengompres, mengonversi ke PDF / Teks, atau menggabungkan beberapa dokumen.</p>
             </div>
 
             <div id="docx-result-body" class="hidden">
