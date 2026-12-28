@@ -1601,3 +1601,17 @@ button, a, .pill, .tab-btn, .dropzone, summary {
     text-align: center;
   }
 }
+
+.btn-icon-only {
+  padding: 0.45rem;
+  min-width: 34px;
+  justify-content: center;
+}
+
+@media (max-width: 580px) {
+  .btn-icon-only {
+    min-width: 40px;
+    min-height: 40px;
+    padding: 0;
+  }
+}
