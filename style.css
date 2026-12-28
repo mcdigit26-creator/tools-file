@@ -1283,3 +1283,151 @@ body {
     grid-template-columns: repeat(2, minmax(0, 1fr)) !important;
   }
 }
+
+/* MOBILE UX POLISH & TOUCH FEEL */
+html, body {
+  overscroll-behavior-x: none;
+  overscroll-behavior-y: contain;
+  -webkit-tap-highlight-color: transparent;
+}
+
+button, a, .pill, .tab-btn, .dropzone, summary {
+  touch-action: manipulation;
+}
+
+.toast {
+  bottom: calc(1.25rem + env(safe-area-inset-bottom, 0px));
+}
+
+.privacy-footer {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@media (max-width: 580px) {
+  .tabs-bar {
+    position: sticky;
+    top: 52px;
+    z-index: 35;
+    box-shadow: var(--shadow-sm);
+  }
+  .tabs-inner {
+    scroll-snap-type: x proximity;
+  }
+  .tab-btn {
+    scroll-snap-align: start;
+    min-height: 44px;
+  }
+  .pill, .btn-outline, .btn-primary, .btn-emerald {
+    min-height: 40px;
+  }
+  .btn-xs {
+    min-height: 34px;
+  }
+  .inline-input-wrap input {
+    font-size: 16px; /* Cegah auto-zoom paksa di browser HP */
+  }
+}
+
+/* EXIT CONFIRMATION MODAL / BOTTOM SHEET */
+.exit-modal {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+
+.exit-modal-backdrop {
+  position: absolute;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.55);
+  backdrop-filter: blur(3px);
+  -webkit-backdrop-filter: blur(3px);
+  animation: fadeIn 0.18s ease;
+}
+
+.exit-modal-sheet {
+  position: relative;
+  width: 100%;
+  max-width: 380px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 1.35rem 1.25rem;
+  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.28);
+  z-index: 1;
+  animation: sheetPop 0.2s ease;
+}
+
+.exit-modal-handle {
+  display: none;
+  width: 38px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border-strong);
+  margin: 0 auto 0.9rem;
+}
+
+.exit-modal-title {
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text);
+  margin-bottom: 0.4rem;
+}
+
+.exit-modal-desc {
+  font-size: 0.86rem;
+  color: var(--text-muted);
+  margin-bottom: 1.2rem;
+  line-height: 1.45;
+}
+
+.exit-modal-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.6rem;
+}
+
+.exit-modal-actions .btn-primary,
+.exit-modal-actions .btn-outline {
+  padding: 0.72rem 0.9rem;
+  font-size: 0.88rem;
+}
+
+.btn-danger-outline {
+  color: #ef4444;
+  border-color: rgba(239, 68, 68, 0.35);
+}
+.btn-danger-outline:hover {
+  background: rgba(239, 68, 68, 0.08);
+  border-color: #ef4444;
+}
+
+@keyframes sheetPop {
+  from { opacity: 0; transform: scale(0.96); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+@keyframes sheetUp {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
+@media (max-width: 580px) {
+  .exit-modal {
+    align-items: flex-end;
+    padding: 0;
+  }
+  .exit-modal-sheet {
+    max-width: 100%;
+    border-radius: 20px 20px 0 0;
+    border-bottom: none;
+    padding: 0.75rem 1.15rem calc(1.15rem + env(safe-area-inset-bottom, 0px));
+    animation: sheetUp 0.22s cubic-bezier(0.2, 0.8, 0.2, 1);
+  }
+  .exit-modal-handle {
+    display: block;
+  }
+}
