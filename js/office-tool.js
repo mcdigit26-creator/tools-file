@@ -58,17 +58,220 @@
     return { blob: outBlob, totalMedia: mediaFiles.length, compressedCount };
   }
 
+  // Helper: Gabungkan beberapa file .docx secara lokal (mempertahankan teks, tabel, gambar, & hyperlink)
+  async function mergeDocxFiles(fileList, insertPageBreak, onProgress) {
+    if (!window.JSZip) throw new Error('JSZip belum termuat.');
+    if (fileList.length < 2) throw new Error('Pilih minimal 2 file .docx untuk digabungkan.');
+
+    const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+    const RELS_NS = 'http://schemas.openxmlformats.org/package/2006/relationships';
+    const CT_NS = 'http://schemas.openxmlformats.org/package/2006/content-types';
+
+    const MIME_BY_EXT = {
+      png: 'image/png',
+      jpg: 'image/jpeg',
+      jpeg: 'image/jpeg',
+      gif: 'image/gif',
+      webp: 'image/webp',
+      bmp: 'image/bmp',
+      svg: 'image/svg+xml',
+      emf: 'image/x-emf',
+      wmf: 'image/x-wmf'
+    };
+
+    const parser = new DOMParser();
+    const serializer = new XMLSerializer();
+
+    onProgress(10, `Membaca dokumen dasar (1/${fileList.length})...`);
+    const baseZip = await window.JSZip.loadAsync(await fileList[0].arrayBuffer());
+    const baseDocEntry = baseZip.file('word/document.xml');
+    if (!baseDocEntry) throw new Error(`File "${fileList[0].name}" bukan file .docx yang valid.`);
+
+    const baseDoc = parser.parseFromString(await baseDocEntry.async('text'), 'application/xml');
+    const baseBody = baseDoc.getElementsByTagNameNS(W_NS, 'body')[0] || baseDoc.getElementsByTagName('w:body')[0];
+    if (!baseBody) throw new Error('Struktur body dokumen pertama tidak ditemukan.');
+
+    // Ambil sectPr paling akhir di baseBody (jika ada) agar konten baru disisipkan sebelumnya
+    let baseSectPr = null;
+    for (let i = baseBody.childNodes.length - 1; i >= 0; i--) {
+      const n = baseBody.childNodes[i];
+      if (n.nodeType === 1 && n.localName === 'sectPr') {
+        baseSectPr = n;
+        break;
+      }
+    }
+
+    // Parse rels & content types dokumen dasar
+    const baseRelsEntry = baseZip.file('word/_rels/document.xml.rels');
+    const baseRelsXml = baseRelsEntry
+      ? await baseRelsEntry.async('text')
+      : `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><Relationships xmlns="${RELS_NS}"></Relationships>`;
+    const baseRelsDoc = parser.parseFromString(baseRelsXml, 'application/xml');
+    const baseRelsRoot = baseRelsDoc.documentElement;
+
+    const ctEntry = baseZip.file('[Content_Types].xml');
+    const ctDoc = ctEntry ? parser.parseFromString(await ctEntry.async('text'), 'application/xml') : null;
+    const existingExts = new Set();
+    if (ctDoc) {
+      Array.from(ctDoc.getElementsByTagName('Default')).forEach(el => {
+        const ext = (el.getAttribute('Extension') || '').toLowerCase();
+        if (ext) existingExts.add(ext);
+      });
+    }
+
+    function ensureContentType(ext) {
+      const lower = (ext || '').toLowerCase();
+      if (!ctDoc || !lower || existingExts.has(lower) || !MIME_BY_EXT[lower]) return;
+      const def = ctDoc.createElementNS(CT_NS, 'Default');
+      def.setAttribute('Extension', lower);
+      def.setAttribute('ContentType', MIME_BY_EXT[lower]);
+      ctDoc.documentElement.appendChild(def);
+      existingExts.add(lower);
+    }
+
+    let nextDocPrId = 10000;
+    let nextRelCounter = 1;
+
+    for (let k = 1; k < fileList.length; k++) {
+      onProgress(
+        15 + (k / fileList.length) * 70,
+        `Menggabungkan dokumen ${k + 1} dari ${fileList.length}...`
+      );
+
+      const srcZip = await window.JSZip.loadAsync(await fileList[k].arrayBuffer());
+      const srcDocEntry = srcZip.file('word/document.xml');
+      if (!srcDocEntry) throw new Error(`File "${fileList[k].name}" bukan file .docx yang valid.`);
+
+      const srcDoc = parser.parseFromString(await srcDocEntry.async('text'), 'application/xml');
+      const srcBody = srcDoc.getElementsByTagNameNS(W_NS, 'body')[0] || srcDoc.getElementsByTagName('w:body')[0];
+      if (!srcBody) continue;
+
+      // Salin relasi gambar & hyperlink eksternal dari dokumen sumber
+      const rIdMap = {};
+      const srcRelsEntry = srcZip.file('word/_rels/document.xml.rels');
+      if (srcRelsEntry) {
+        const srcRelsDoc = parser.parseFromString(await srcRelsEntry.async('text'), 'application/xml');
+        const relNodes = Array.from(srcRelsDoc.getElementsByTagName('Relationship'));
+
+        for (const rel of relNodes) {
+          const oldId = rel.getAttribute('Id');
+          const type = rel.getAttribute('Type') || '';
+          const target = rel.getAttribute('Target') || '';
+          const targetMode = rel.getAttribute('TargetMode') || '';
+
+          if (targetMode === 'External') {
+            const newId = `rIdMrg${k}_${nextRelCounter++}`;
+            const newRel = baseRelsDoc.createElementNS(RELS_NS, 'Relationship');
+            newRel.setAttribute('Id', newId);
+            newRel.setAttribute('Type', type);
+            newRel.setAttribute('Target', target);
+            newRel.setAttribute('TargetMode', 'External');
+            baseRelsRoot.appendChild(newRel);
+            rIdMap[oldId] = newId;
+          } else if (/\/image$/i.test(type)) {
+            const cleanTarget = target.replace(/^\/?word\//i, '').replace(/^\//, '');
+            const mediaEntry = srcZip.file(`word/${cleanTarget}`);
+            if (mediaEntry) {
+              const origName = cleanTarget.split('/').pop();
+              const ext = (origName.split('.').pop() || '').toLowerCase();
+              const newMediaName = `merge_${k}_${nextRelCounter}_${origName}`;
+              const mediaBytes = await mediaEntry.async('uint8array');
+              baseZip.file(`word/media/${newMediaName}`, mediaBytes);
+              ensureContentType(ext);
+
+              const newId = `rIdMrg${k}_${nextRelCounter++}`;
+              const newRel = baseRelsDoc.createElementNS(RELS_NS, 'Relationship');
+              newRel.setAttribute('Id', newId);
+              newRel.setAttribute('Type', type);
+              newRel.setAttribute('Target', `media/${newMediaName}`);
+              baseRelsRoot.appendChild(newRel);
+              rIdMap[oldId] = newId;
+            }
+          }
+        }
+      }
+
+      // Sisipkan Page Break antar dokumen jika diaktifkan
+      if (insertPageBreak) {
+        const pbP = baseDoc.createElementNS(W_NS, 'w:p');
+        const pbR = baseDoc.createElementNS(W_NS, 'w:r');
+        const pbBr = baseDoc.createElementNS(W_NS, 'w:br');
+        pbBr.setAttributeNS(W_NS, 'w:type', 'page');
+        pbR.appendChild(pbBr);
+        pbP.appendChild(pbR);
+        if (baseSectPr) baseBody.insertBefore(pbP, baseSectPr);
+        else baseBody.appendChild(pbP);
+      }
+
+      // Salin semua elemen anak body (kecuali sectPr)
+      const children = Array.from(srcBody.childNodes);
+      for (const child of children) {
+        if (child.nodeType !== 1 || child.localName === 'sectPr') continue;
+        const imported = baseDoc.importNode(child, true);
+
+        // Perbarui rId, docPr id, & bookmark id di seluruh elemen turunan
+        const walk = (node) => {
+          if (node.nodeType !== 1) return;
+          if (node.attributes) {
+            for (let a = 0; a < node.attributes.length; a++) {
+              const attr = node.attributes[a];
+              if ((attr.localName === 'embed' || attr.localName === 'id' || attr.localName === 'link') && rIdMap[attr.value]) {
+                attr.value = rIdMap[attr.value];
+              }
+            }
+          }
+          if (node.localName === 'docPr' && node.hasAttribute('id')) {
+            node.setAttribute('id', String(nextDocPrId++));
+          }
+          if (node.localName === 'bookmarkStart' || node.localName === 'bookmarkEnd') {
+            const bmAttr = node.getAttributeNS(W_NS, 'id') || node.getAttribute('w:id');
+            if (bmAttr !== null && /^\d+$/.test(bmAttr)) {
+              const newBmId = String(parseInt(bmAttr, 10) + k * 10000);
+              node.setAttributeNS(W_NS, 'w:id', newBmId);
+            }
+          }
+          for (let c = 0; c < node.childNodes.length; c++) {
+            walk(node.childNodes[c]);
+          }
+        };
+        walk(imported);
+
+        if (baseSectPr) baseBody.insertBefore(imported, baseSectPr);
+        else baseBody.appendChild(imported);
+      }
+    }
+
+    onProgress(90, 'Menyusun file .docx gabungan...');
+    baseZip.file('word/document.xml', serializer.serializeToString(baseDoc));
+    baseZip.file('word/_rels/document.xml.rels', serializer.serializeToString(baseRelsDoc));
+    if (ctDoc) {
+      baseZip.file('[Content_Types].xml', serializer.serializeToString(ctDoc));
+    }
+
+    const blob = await baseZip.generateAsync({
+      type: 'blob',
+      mimeType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      compression: 'DEFLATE',
+      compressionOptions: { level: 6 }
+    });
+    return blob;
+  }
+
   // ===================== WORD (DOCX) =====================
   const docxModePills = document.querySelectorAll('#docx-mode-pills .pill');
   const docxDrop = document.getElementById('docx-dropzone');
   const docxInput = document.getElementById('docx-input');
   const docxDropEmpty = document.getElementById('docx-drop-empty');
-  const docxDropSel = document.getElementById('docx-drop-selected');
-  const docxFilename = document.getElementById('docx-filename');
-  const docxChangeBtn = document.getElementById('docx-change-btn');
+  const docxDropHint = document.getElementById('docx-drop-hint');
+  const docxDropSub = document.getElementById('docx-drop-sub');
+  const docxFileListEl = document.getElementById('docx-file-list');
+
   const docxOptComp = document.getElementById('docx-opt-compress');
   const docxOptPdf = document.getElementById('docx-opt-topdf');
   const docxOptTxt = document.getElementById('docx-opt-totxt');
+  const docxOptMerge = document.getElementById('docx-opt-merge');
+  const docxPageBreakCheck = document.getElementById('docx-page-break');
+
   const docxQSlider = document.getElementById('docx-quality');
   const docxQVal = document.getElementById('docx-q-val');
   const docxMaxWPills = document.querySelectorAll('#docx-maxw-pills .pill');
@@ -88,21 +291,150 @@
   const docxDlLabel = document.getElementById('docx-download-label');
 
   let docxMode = 'compress';
-  let docxFile = null;
+  let docxFiles = [];
   let docxMaxW = 1600;
   let docxOutUrl = null;
+
+  function moveDocxFile(idx, delta) {
+    const target = idx + delta;
+    if (target < 0 || target >= docxFiles.length) return;
+    const temp = docxFiles[idx];
+    docxFiles[idx] = docxFiles[target];
+    docxFiles[target] = temp;
+    renderDocxFileList();
+  }
+
+  function renderDocxFileList() {
+    if (!docxFiles.length) {
+      docxDropEmpty.classList.remove('hidden');
+      docxFileListEl.classList.add('hidden');
+      docxBtn.disabled = true;
+      return;
+    }
+    docxDropEmpty.classList.add('hidden');
+    docxFileListEl.classList.remove('hidden');
+    docxFileListEl.innerHTML = '';
+
+    const isMulti = (docxMode === 'merge');
+
+    docxFiles.forEach((f, idx) => {
+      const row = document.createElement('div');
+      row.className = 'file-list-item';
+
+      const reorderBtns = isMulti ? `
+        <button type="button" class="icon-btn" data-action="up" title="Pindah ke atas" aria-label="Pindah ke atas" ${idx === 0 ? 'disabled' : ''}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="18 15 12 9 6 15"/></svg>
+        </button>
+        <button type="button" class="icon-btn" data-action="down" title="Pindah ke bawah" aria-label="Pindah ke bawah" ${idx === docxFiles.length - 1 ? 'disabled' : ''}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+      ` : '';
+
+      row.innerHTML = `
+        <span class="file-order-badge">${idx + 1}</span>
+        <div class="file-item-info">
+          <span class="file-item-name" title="${f.name}">${f.name}</span>
+          <span class="file-item-size">${FT.formatBytes(f.size)}</span>
+        </div>
+        <div class="file-item-actions">
+          ${reorderBtns}
+          <button type="button" class="icon-btn icon-btn-danger" data-action="remove" title="Hapus file" aria-label="Hapus file">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+          </button>
+        </div>
+      `;
+
+      const upBtn = row.querySelector('[data-action="up"]');
+      const downBtn = row.querySelector('[data-action="down"]');
+      const removeBtn = row.querySelector('[data-action="remove"]');
+
+      if (upBtn) {
+        upBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          moveDocxFile(idx, -1);
+        });
+      }
+      if (downBtn) {
+        downBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          moveDocxFile(idx, 1);
+        });
+      }
+      removeBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        docxFiles.splice(idx, 1);
+        renderDocxFileList();
+      });
+
+      docxFileListEl.appendChild(row);
+    });
+
+    const footer = document.createElement('div');
+    footer.className = 'file-list-footer';
+    footer.innerHTML = `
+      <button type="button" class="btn-add-file" data-action="add">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        <span>${isMulti ? 'Tambah File' : 'Ganti File'}</span>
+      </button>
+      ${isMulti && docxFiles.length > 1 ? '<button type="button" class="btn-clear-files" data-action="clear">Hapus Semua</button>' : ''}
+    `;
+
+    footer.querySelector('[data-action="add"]').addEventListener('click', (e) => {
+      e.stopPropagation();
+      docxInput.click();
+    });
+
+    const clearBtn = footer.querySelector('[data-action="clear"]');
+    if (clearBtn) {
+      clearBtn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        docxFiles = [];
+        renderDocxFileList();
+      });
+    }
+
+    docxFileListEl.appendChild(footer);
+    docxBtn.disabled = (docxMode === 'merge' && docxFiles.length < 2);
+  }
+
+  function updateDocxModeUI() {
+    docxFiles = [];
+    renderDocxFileList();
+    docxResBody.classList.add('hidden');
+    docxResEmpty.classList.remove('hidden');
+
+    docxOptComp.classList.toggle('hidden', docxMode !== 'compress');
+    docxOptPdf.classList.toggle('hidden', docxMode !== 'to-pdf');
+    docxOptTxt.classList.toggle('hidden', docxMode !== 'to-txt');
+    docxOptMerge.classList.toggle('hidden', docxMode !== 'merge');
+
+    docxInput.multiple = (docxMode === 'merge');
+
+    if (docxMode === 'merge') {
+      docxDropHint.innerHTML = 'Tarik &amp; lepas <strong>2 atau lebih file .docx</strong> di sini';
+      docxDropSub.textContent = 'Bisa menambah file bertahap & atur urutan';
+      docxBtnLabel.textContent = 'Gabungkan DOCX';
+    } else if (docxMode === 'compress') {
+      docxDropHint.innerHTML = 'Tarik &amp; lepas file <strong>.docx</strong> di sini, atau klik untuk memilih';
+      docxDropSub.textContent = 'Format teks & tabel tetap utuh saat dikompres';
+      docxBtnLabel.textContent = 'Kompres DOCX';
+    } else if (docxMode === 'to-pdf') {
+      docxDropHint.innerHTML = 'Tarik &amp; lepas file <strong>.docx</strong> di sini, atau klik untuk memilih';
+      docxDropSub.textContent = '1 file Word (.docx) ke PDF';
+      docxBtnLabel.textContent = 'Konversi ke PDF';
+    } else {
+      docxDropHint.innerHTML = 'Tarik &amp; lepas file <strong>.docx</strong> di sini, atau klik untuk memilih';
+      docxDropSub.textContent = 'Ekstrak isi teks dari 1 file .docx';
+      docxBtnLabel.textContent = 'Ekstrak Teks';
+    }
+  }
 
   docxModePills.forEach(p => {
     p.addEventListener('click', () => {
       docxModePills.forEach(x => x.classList.remove('active'));
       p.classList.add('active');
       docxMode = p.dataset.mode;
-      docxOptComp.classList.toggle('hidden', docxMode !== 'compress');
-      docxOptPdf.classList.toggle('hidden', docxMode !== 'to-pdf');
-      docxOptTxt.classList.toggle('hidden', docxMode !== 'to-txt');
-      docxBtnLabel.textContent =
-        docxMode === 'compress' ? 'Kompres DOCX' :
-        docxMode === 'to-pdf' ? 'Konversi ke PDF' : 'Ekstrak Teks';
+      updateDocxModeUI();
     });
   });
 
@@ -115,22 +447,22 @@
     });
   });
 
-  docxChangeBtn.addEventListener('click', () => docxInput.click());
   FT.setupDropzone(docxDrop, docxInput, (list) => {
-    const f = list[0];
-    if (!f || !/\.docx$/i.test(f.name)) {
+    const valid = list.filter(f => f && /\.docx$/i.test(f.name));
+    if (!valid.length) {
       FT.toast('Mohon pilih file Word (.docx).');
       return;
     }
-    docxFile = f;
-    docxFilename.textContent = `${f.name} (${FT.formatBytes(f.size)})`;
-    docxDropEmpty.classList.add('hidden');
-    docxDropSel.classList.remove('hidden');
-    docxBtn.disabled = false;
+    if (docxMode === 'merge') {
+      docxFiles = docxFiles.concat(valid);
+    } else {
+      docxFiles = [valid[0]];
+    }
+    renderDocxFileList();
   });
 
   docxBtn.addEventListener('click', async () => {
-    if (!docxFile) return;
+    if (!docxFiles.length) return;
     docxBtn.disabled = true;
     docxPreview.classList.add('hidden');
     const setP = (pct, txt) => {
@@ -140,48 +472,56 @@
     };
 
     try {
-      const baseName = docxFile.name.replace(/\.docx$/i, '');
-      if (docxMode === 'compress') {
-        const q = parseInt(docxQSlider.value, 10) / 100;
-        const res = await compressOfficeMedia(docxFile, 'word/media/', q, docxMaxW, setP);
-        showDocxResult(res.blob, docxFile.size, `${baseName}-compressed.docx`, `${res.compressedCount}/${res.totalMedia} gambar dikompres`);
-      } else if (docxMode === 'to-pdf') {
-        if (!window.mammoth || !window.html2pdf) throw new Error('Library konversi DOCX belum termuat.');
-        setP(30, 'Membaca isi dokumen Word...');
-        const { value: html } = await window.mammoth.convertToHtml({ arrayBuffer: await docxFile.arrayBuffer() });
-        setP(65, 'Merender halaman PDF...');
-        const container = document.createElement('div');
-        container.style.cssText = 'padding:24px;font-family:Inter,Arial,sans-serif;color:#111;line-height:1.6;font-size:12pt;';
-        container.innerHTML = html;
-
-        const pdfBlob = await window.html2pdf().set({
-          margin: 12,
-          filename: `${baseName}.pdf`,
-          image: { type: 'jpeg', quality: 0.92 },
-          html2canvas: { scale: 2, useCORS: true },
-          jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
-        }).from(container).outputPdf('blob');
-
-        docxPreview.innerHTML = html;
-        docxPreview.classList.remove('hidden');
-        showDocxResult(pdfBlob, docxFile.size, `${baseName}.pdf`, 'Format PDF (A4)');
-        docxBanner.innerHTML = '&#10004; Dokumen Word berhasil dikonversi ke PDF!';
+      if (docxMode === 'merge') {
+        const totalOrig = docxFiles.reduce((sum, f) => sum + f.size, 0);
+        const mergedBlob = await mergeDocxFiles(docxFiles, docxPageBreakCheck.checked, setP);
+        showDocxResult(mergedBlob, totalOrig, 'gabungan.docx', `${docxFiles.length} dokumen digabung`);
+        docxBanner.innerHTML = `&#10004; ${docxFiles.length} file Word berhasil digabungkan!`;
       } else {
-        if (!window.mammoth) throw new Error('Library Mammoth belum termuat.');
-        setP(40, 'Mengekstrak teks dokumen...');
-        const { value: text } = await window.mammoth.extractRawText({ arrayBuffer: await docxFile.arrayBuffer() });
-        const txtBlob = new Blob([text], { type: 'text/plain;charset=utf-8' });
-        docxPreview.textContent = text || '(Tidak ada teks ditemukan)';
-        docxPreview.classList.remove('hidden');
-        showDocxResult(txtBlob, docxFile.size, `${baseName}.txt`, `${text.length.toLocaleString('id-ID')} karakter`);
-        docxBanner.innerHTML = '&#10004; Teks berhasil diekstrak dari dokumen Word!';
+        const docxFile = docxFiles[0];
+        const baseName = docxFile.name.replace(/\.docx$/i, '');
+        if (docxMode === 'compress') {
+          const q = parseInt(docxQSlider.value, 10) / 100;
+          const res = await compressOfficeMedia(docxFile, 'word/media/', q, docxMaxW, setP);
+          showDocxResult(res.blob, docxFile.size, `${baseName}-compressed.docx`, `${res.compressedCount}/${res.totalMedia} gambar dikompres`);
+        } else if (docxMode === 'to-pdf') {
+          if (!window.mammoth || !window.html2pdf) throw new Error('Library konversi DOCX belum termuat.');
+          setP(30, 'Membaca isi dokumen Word...');
+          const { value: html } = await window.mammoth.convertToHtml({ arrayBuffer: await docxFile.arrayBuffer() });
+          setP(65, 'Merender halaman PDF...');
+          const container = document.createElement('div');
+          container.style.cssText = 'padding:24px;font-family:Inter,Arial,sans-serif;color:#111;line-height:1.6;font-size:12pt;';
+          container.innerHTML = html;
+
+          const pdfBlob = await window.html2pdf().set({
+            margin: 12,
+            filename: `${baseName}.pdf`,
+            image: { type: 'jpeg', quality: 0.92 },
+            html2canvas: { scale: 2, useCORS: true },
+            jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' }
+          }).from(container).outputPdf('blob');
+
+          docxPreview.innerHTML = html;
+          docxPreview.classList.remove('hidden');
+          showDocxResult(pdfBlob, docxFile.size, `${baseName}.pdf`, 'Format PDF (A4)');
+          docxBanner.innerHTML = '&#10004; Dokumen Word berhasil dikonversi ke PDF!';
+        } else {
+          if (!window.mammoth) throw new Error('Library Mammoth belum termuat.');
+          setP(40, 'Mengekstrak teks dokumen...');
+          const { value: text } = await window.mammoth.extractRawText({ arrayBuffer: await docxFile.arrayBuffer() });
+          const txtBlob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+          docxPreview.textContent = text || '(Tidak ada teks ditemukan)';
+          docxPreview.classList.remove('hidden');
+          showDocxResult(txtBlob, docxFile.size, `${baseName}.txt`, `${text.length.toLocaleString('id-ID')} karakter`);
+          docxBanner.innerHTML = '&#10004; Teks berhasil diekstrak dari dokumen Word!';
+        }
       }
     } catch (err) {
       console.error(err);
       FT.toast('Gagal memproses DOCX: ' + err.message);
     } finally {
       docxProgWrap.classList.add('hidden');
-      docxBtn.disabled = false;
+      docxBtn.disabled = (docxMode === 'merge' && docxFiles.length < 2);
     }
   });
 
