@@ -672,7 +672,11 @@
             </div>
 
             <div id="docx-opt-topdf" class="mode-options hidden">
-              <p class="hint-text">Dokumen akan dirender menjadi tata letak A4 yang bersih dan diunduh sebagai file PDF.</p>
+              <p class="hint-text">Klik <strong>Konversi ke PDF</strong> untuk mengunduh file PDF langsung, atau gunakan cetak vektor browser agar teks tetap bisa diseleksi dan garis/logo sangat tajam.</p>
+              <button type="button" id="docx-direct-print-btn" class="btn-outline btn-lg" style="width:100%;margin-top:0.65rem;" disabled>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+                <span>Langsung Cetak / Simpan PDF (Vektor)</span>
+              </button>
             </div>
 
             <div id="docx-opt-totxt" class="mode-options hidden">
@@ -737,6 +741,11 @@
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                 <span id="docx-download-label">Unduh Hasil</span>
               </a>
+
+              <button type="button" id="docx-print-pdf-btn" class="btn-outline btn-lg hidden" style="width:100%;margin-top:0.65rem;">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+                <span>Cetak / Simpan PDF (Vektor)</span>
+              </button>
             </div>
           </div>
         </div>
