@@ -221,7 +221,13 @@ window.FileTools = window.FileTools || {};
         return;
       }
     }
-
+// Jika modal Info sedang terbuka, tombol Back cukup menutup modal Info
+    const infoModalEl = document.getElementById('info-modal');
+    if (infoModalEl && !infoModalEl.classList.contains('hidden')) {
+      infoModalEl.classList.add('hidden');
+      document.body.style.overflow = '';
+      return;
+    }
     // Sudah di halaman awal -> tampilkan bottom sheet konfirmasi keluar
     openExitModal();
   });
