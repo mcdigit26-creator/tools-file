@@ -40,6 +40,7 @@
   const aiProgWrap = document.getElementById('pf-ai-progress-wrap');
   const aiProgFill = document.getElementById('pf-ai-progress-fill');
   const aiProgText = document.getElementById('pf-ai-progress-text');
+  const colorModePills = document.querySelectorAll('#pf-colormode-pills .pill');
 
   const zoomSlider = document.getElementById('pf-zoom');
   const zoomVal = document.getElementById('pf-zoom-val');
@@ -96,6 +97,7 @@
   let widthCm = 3;
   let heightCm = 4;
   let bgColor = 'original';
+  let colorMode = 'color'; // color | bw
   let zoom = 1;
   let offsetX = 0; // Normalized in export canvas pixels
   let offsetY = 0;
@@ -153,7 +155,16 @@
       const y = (h - drawH) / 2 + offsetY;
       ctx.drawImage(img, x, y, drawW, drawH);
     }
-
+    // Konversi ke Hitam Putih (Grayscale) — aman di semua browser & iOS Safari
+ if (colorMode === 'bw' && img) {
+   const imgData = ctx.getImageData(0, 0, w, h);
+   const d = imgData.data;
+   for (let i = 0; i < d.length; i += 4) {
+     const gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+     d[i] = d[i + 1] = d[i + 2] = gray;
+   }
+   ctx.putImageData(imgData, 0, 0);
+ }
     // Face & shoulder alignment guide (only in interactive editor)
     if (showGuide && img) {
       ctx.save();
@@ -310,6 +321,14 @@
   });
 
   guideToggle.addEventListener('change', renderEditor);
+  colorModePills.forEach(p => {
+  p.addEventListener('click', () => {
+  colorModePills.forEach(x => x.classList.remove('active'));
+  p.classList.add('active');
+  colorMode = p.dataset.colormode;
+  renderEditor();
+  });
+  });
 
   // Background color pills
   function selectBgColor(color, activePillEl) {
