@@ -139,3 +139,111 @@ window.FileTools = window.FileTools || {};
     }
   });
 })();
+/* === MOBILE BACK / SWIPE-BACK & EXIT CONFIRMATION GUARD === */
+(() => {
+  const exitModal = document.getElementById('exit-modal');
+  const exitBackdrop = document.getElementById('exit-modal-backdrop');
+  const exitCancelBtn = document.getElementById('exit-cancel-btn');
+  const exitConfirmBtn = document.getElementById('exit-confirm-btn');
+  const tabBtns = Array.from(document.querySelectorAll('.tab-btn'));
+
+  if (!exitModal) return;
+
+  const tabHistory = [];
+  const activeInit = document.querySelector('.tab-btn.active');
+  if (activeInit?.dataset.tab) tabHistory.push(activeInit.dataset.tab);
+
+  let isNavigatingBack = false;
+  let allowExit = false;
+  let guardPushed = false;
+
+  function ensureHistoryGuard() {
+    if (allowExit) return;
+    if (!window.history.state || !window.history.state.ctGuard) {
+      window.history.pushState({ ctGuard: true }, '', window.location.href);
+      guardPushed = true;
+    }
+  }
+
+  function openExitModal() {
+    exitModal.classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
+  }
+
+  function closeExitModal() {
+    exitModal.classList.add('hidden');
+    document.body.style.overflow = '';
+  }
+
+  // Pasang guard saat pertama dibuka & pastikan aktif setelah interaksi pertama (aturan Chrome Android)
+  ensureHistoryGuard();
+  window.addEventListener('pointerdown', () => {
+    if (!guardPushed) ensureHistoryGuard();
+  }, { once: true, passive: true });
+
+  // Catat riwayat perpindahan tab & geser tab aktif ke tengah layar HP
+  tabBtns.forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const tab = btn.dataset.tab;
+      btn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+
+      if (isNavigatingBack || !tab) return;
+      if (tabHistory[tabHistory.length - 1] !== tab) {
+        tabHistory.push(tab);
+        if (tabHistory.length > 15) tabHistory.shift();
+      }
+    });
+  });
+
+  // Tangkap tombol Back / gesture swipe-back di HP
+  window.addEventListener('popstate', () => {
+    if (allowExit) return;
+
+    // Pasang ulang guard agar aplikasi tidak langsung tertutup
+    window.history.pushState({ ctGuard: true }, '', window.location.href);
+
+    // Jika dialog konfirmasi sedang terbuka, tombol Back menutup dialog saja (aman)
+    if (!exitModal.classList.contains('hidden')) {
+      closeExitModal();
+      return;
+    }
+
+    // Jika ada riwayat tab sebelumnya, kembali ke tab tersebut dulu
+    if (tabHistory.length > 1) {
+      tabHistory.pop();
+      const prevTab = tabHistory[tabHistory.length - 1];
+      const targetBtn = document.querySelector(`.tab-btn[data-tab="${prevTab}"]`);
+      if (targetBtn) {
+        isNavigatingBack = true;
+        targetBtn.click();
+        isNavigatingBack = false;
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+    }
+
+    // Sudah di halaman awal -> tampilkan bottom sheet konfirmasi keluar
+    openExitModal();
+  });
+
+  exitCancelBtn.addEventListener('click', closeExitModal);
+  exitBackdrop.addEventListener('click', closeExitModal);
+
+  exitConfirmBtn.addEventListener('click', () => {
+    allowExit = true;
+    closeExitModal();
+    window.history.go(-2);
+    setTimeout(() => {
+      window.close();
+      if (window.FT && typeof window.FT.toast === 'function') {
+        window.FT.toast('Silakan tutup tab atau geser keluar untuk menutup aplikasi.');
+      }
+    }, 300);
+  });
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !exitModal.classList.contains('hidden')) {
+      closeExitModal();
+    }
+  });
+})();
