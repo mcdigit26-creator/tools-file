@@ -1623,3 +1623,52 @@ button, a, .pill, .tab-btn, .dropzone, summary {
     padding: 0;
   }
 }
+
+/* PERBAIKAN MODAL INFO APLIKASI DI HP (CENTER & BEBAS TERPOTONG) */
+@media (max-width: 580px) {
+  #info-modal {
+    align-items: center;
+    justify-content: center;
+    padding: calc(1rem + env(safe-area-inset-top, 0px)) 1rem calc(1rem + env(safe-area-inset-bottom, 0px));
+  }
+
+  #info-modal .info-modal-sheet {
+    width: 100%;
+    max-width: 420px;
+    max-height: calc(100vh - 2.5rem);
+    max-height: calc(100dvh - 2.5rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+    border-radius: 18px;
+    border: 1px solid var(--border);
+    padding: 1.25rem 1.15rem;
+    margin: 0 auto;
+    box-sizing: border-box;
+    animation: sheetPop 0.2s ease;
+  }
+
+  #info-modal .exit-modal-handle {
+    display: none;
+  }
+
+  #info-modal .info-modal-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.6rem;
+    width: 100%;
+  }
+
+  #info-modal .info-modal-actions a,
+  #info-modal .info-modal-actions button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    min-height: 42px;
+    padding: 0.65rem 0.75rem;
+    text-align: center;
+    line-height: 1.2;
+    box-sizing: border-box;
+  }
+}
