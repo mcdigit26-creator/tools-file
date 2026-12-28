@@ -1,4 +1,4 @@
-const CACHE_NAME = 'convertools-v6';
+const CACHE_NAME = 'convertools-v7';
 const LOCAL_ASSETS = [
   './',
   './index.html',
@@ -7,14 +7,17 @@ const LOCAL_ASSETS = [
   './js/app.js',
   './js/image-tool.js',
   './js/pdf-tool.js',
-  './js/office-tool.js'
+  './js/office-tool.js',
+  './js/pasfoto-tool.js'
 ];
 
 const CDN_ORIGINS = [
   'https://cdn.jsdelivr.net',
   'https://cdnjs.cloudflare.com',
   'https://fonts.googleapis.com',
-  'https://fonts.gstatic.com'
+  'https://fonts.gstatic.com',
+  'https://esm.sh',
+  'https://staticimgly.com'
 ];
 
 self.addEventListener('install', event => {
