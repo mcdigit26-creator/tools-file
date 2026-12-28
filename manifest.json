@@ -1,21 +1,24 @@
 {
-  "name": "FileTools PWA",
+  "name": "FileTools PWA — Konversi & Kompresi Lokal",
   "short_name": "FileTools",
-  "description": "Kompresi dan konversi file langsung di browser secara offline.",
+  "description": "Kompresi dan konversi Gambar, PDF, Word (DOCX), dan PowerPoint (PPTX) 100% offline di browser.",
   "start_url": "./index.html",
+  "scope": "./",
   "display": "standalone",
-  "background_color": "#f8fafc",
+  "background_color": "#f3f6fb",
   "theme_color": "#2563eb",
   "icons": [
     {
       "src": "./icons/icon-192.png",
       "sizes": "192x192",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any maskable"
     },
     {
       "src": "./icons/icon-512.png",
       "sizes": "512x512",
-      "type": "image/png"
+      "type": "image/png",
+      "purpose": "any maskable"
     }
   ]
 }

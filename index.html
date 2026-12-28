@@ -1,63 +1,606 @@
 <!DOCTYPE html>
-<html lang="id">
+<html lang="id" data-theme="light">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#2563eb" />
-  <title>FileTools PWA — Kompres & Konversi Gambar</title>
+  <meta name="description" content="Kompresi dan konversi Gambar, PDF, Word, dan PowerPoint 100% lokal di browser tanpa upload ke server." />
+  <title>FileTools PWA — Konversi & Kompresi File Lokal</title>
   <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/png" href="./icons/icon-192.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
-  <header>
-    <h1>FileTools PWA</h1>
-    <p>Kompres & Konversi Gambar 100% Offline di Browser</p>
+  <!-- TOP HEADER -->
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand-area">
+        <div class="brand-logo" aria-hidden="true">
+          <img src="./icons/icon-192.png" alt="Logo" onerror="this.style.display='none';this.nextElementSibling.style.display='flex';" />
+          <span class="logo-fallback" style="display:none;">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+          </span>
+        </div>
+        <h1 class="brand-title">FileTools PWA</h1>
+        <span class="status-pill" id="status-pill">
+          <span class="status-dot"></span>
+          <span class="status-text-full">Offline Ready &bull; 100% Private (Lokal)</span>
+          <span class="status-text-short">Offline</span>
+        </span>
+      </div>
+
+      <div class="header-actions">
+        <button id="install-btn" class="btn-outline btn-sm" type="button" title="Install sebagai aplikasi">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+          <span class="btn-label-full">Install App</span>
+          <span class="btn-label-short">Install</span>
+        </button>
+        <button id="theme-toggle" class="btn-outline btn-sm" type="button" aria-label="Ganti Mode Gelap">
+          <svg id="icon-moon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+          <svg id="icon-sun" class="hidden" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>
+          <span class="btn-label-full" id="theme-label">Mode Gelap</span>
+        </button>
+      </div>
+    </div>
   </header>
 
-  <main class="container">
-    <!-- Area Drag & Drop -->
-    <div id="drop-zone" class="drop-zone">
-      <p>Tarik & lepas gambar di sini, atau <strong>klik untuk memilih</strong></p>
-      <small>Mendukung JPG, PNG, WebP</small>
-      <input type="file" id="file-input" accept="image/*" hidden />
+  <!-- NAVIGATION TABS -->
+  <nav class="tabs-bar" aria-label="Jenis File">
+    <div class="tabs-inner">
+      <button class="tab-btn active" data-tab="image" type="button">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+        <span>Gambar</span>
+      </button>
+      <button class="tab-btn" data-tab="pdf" type="button">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
+        <span>PDF</span>
+      </button>
+      <button class="tab-btn" data-tab="docx" type="button">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><path d="M8 13l1.5 5L11 14l1.5 4L14 13"/></svg>
+        <span>Word (DOCX)</span>
+      </button>
+      <button class="tab-btn" data-tab="pptx" type="button">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="14" rx="2" ry="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+        <span>PowerPoint (PPTX)</span>
+      </button>
     </div>
+  </nav>
 
-    <!-- Pengaturan Konversi & Kompresi -->
-    <section id="controls" class="controls hidden">
-      <div class="control-group">
-        <label for="format-select">Format Tujuan:</label>
-        <select id="format-select">
-          <option value="image/webp">WebP (Paling Kecil)</option>
-          <option value="image/jpeg">JPG / JPEG</option>
-          <option value="image/png">PNG (Lossless)</option>
-        </select>
+  <!-- MAIN WORKSPACE -->
+  <main class="main-wrap">
+
+    <!-- ==================== PANEL 1: GAMBAR ==================== -->
+    <section id="panel-image" class="tool-panel active">
+      <div class="workspace-grid">
+        <!-- Kolom Kiri -->
+        <div class="col-left">
+          <div class="card">
+            <h2 class="card-title">Unggah File</h2>
+            <div id="img-dropzone" class="dropzone">
+              <div id="img-drop-empty" class="drop-empty">
+                <div class="drop-icon">
+                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+                </div>
+                <p>Tarik &amp; lepas gambar di sini, atau <strong>klik untuk memilih</strong></p>
+                <small>Mendukung JPG, PNG, WebP, AVIF, BMP</small>
+              </div>
+              <div id="img-drop-selected" class="file-chip hidden">
+                <img id="img-thumb" class="file-thumb" alt="Thumbnail" />
+                <div class="file-meta">
+                  <strong id="img-filename">-</strong>
+                  <span class="ready-badge">&#10004; File siap diproses</span>
+                </div>
+                <button type="button" id="img-change-btn" class="btn-outline btn-xs">Ganti file</button>
+              </div>
+              <input type="file" id="img-input" accept="image/*" hidden />
+            </div>
+          </div>
+
+          <div class="card">
+            <h2 class="card-title">Pengaturan Output</h2>
+
+            <div class="field">
+              <label class="field-label">Format Tujuan</label>
+              <div class="pill-group" id="img-format-pills">
+                <button type="button" class="pill active" data-value="image/webp">WebP (Rekomendasi)</button>
+                <button type="button" class="pill" data-value="image/jpeg">JPG</button>
+                <button type="button" class="pill" data-value="image/png">PNG</button>
+                <button type="button" class="pill" data-value="image/avif">AVIF</button>
+              </div>
+            </div>
+
+            <div class="field" id="img-quality-field">
+              <div class="field-row">
+                <label class="field-label" for="img-quality">Kualitas Kompresi: <strong id="img-quality-text">80% (Seimbang)</strong></label>
+              </div>
+              <input type="range" id="img-quality" class="range-slider" min="10" max="100" value="80" />
+              <div class="preset-row">
+                <button type="button" class="preset-chip" data-quality="60">Hemat (60%)</button>
+                <button type="button" class="preset-chip active" data-quality="80">Seimbang (80%)</button>
+                <button type="button" class="preset-chip" data-quality="95">Kualitas Tinggi (95%)</button>
+              </div>
+            </div>
+
+            <div class="field">
+              <label class="field-label">Dimensi / Resize</label>
+              <div class="pill-group" id="img-resize-pills">
+                <button type="button" class="pill active" data-width="0" id="img-orig-dim-pill">Asli</button>
+                <button type="button" class="pill" data-width="1920">Full HD (1920px)</button>
+                <button type="button" class="pill" data-width="1280">HD (1280px)</button>
+                <button type="button" class="pill" data-width="custom">Custom</button>
+                <div class="inline-input-wrap hidden" id="img-custom-wrap">
+                  <input type="number" id="img-custom-width" value="1280" min="50" max="10000" />
+                  <span>px</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="toggle-row">
+              <label class="toggle-item">
+                <input type="checkbox" id="img-strip-exif" checked />
+                <span class="toggle-track"></span>
+                <span>Hapus metadata (EXIF)</span>
+              </label>
+              <label class="toggle-item">
+                <input type="checkbox" id="img-keep-alpha" checked />
+                <span class="toggle-track"></span>
+                <span>Pertahankan transparansi</span>
+              </label>
+            </div>
+
+            <button type="button" id="img-process-btn" class="btn-primary btn-lg" disabled>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+              <span>Proses Gambar</span>
+            </button>
+          </div>
+        </div>
+
+        <!-- Kolom Kanan -->
+        <div class="col-right">
+          <div class="card result-card">
+            <h2 class="card-title">Hasil Pemrosesan</h2>
+
+            <div id="img-result-empty" class="empty-state">
+              <div class="empty-icon">
+                <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
+              </div>
+              <p>Unggah gambar dan klik <strong>Proses Gambar</strong> untuk melihat perbandingan ukuran serta pratinjau hasil.</p>
+            </div>
+
+            <div id="img-result-body" class="hidden">
+              <div id="img-savings-banner" class="savings-banner"></div>
+
+              <div class="stats-grid">
+                <div class="stat-box">
+                  <span class="stat-label">Ukuran Asli</span>
+                  <strong id="img-stat-orig">-</strong>
+                </div>
+                <div class="stat-arrow">&rarr;</div>
+                <div class="stat-box">
+                  <span class="stat-label">Ukuran Baru</span>
+                  <strong id="img-stat-new" class="text-emerald">-</strong>
+                </div>
+                <div class="stat-box">
+                  <span class="stat-label">Format Baru</span>
+                  <strong id="img-stat-fmt">-</strong>
+                </div>
+              </div>
+
+              <div class="compare-grid">
+                <figure class="compare-item">
+                  <div class="compare-img-box"><img id="img-prev-orig" alt="Asli" /></div>
+                  <figcaption id="img-cap-orig">Asli</figcaption>
+                </figure>
+                <figure class="compare-item">
+                  <div class="compare-img-box"><img id="img-prev-new" alt="Optimasi" /></div>
+                  <figcaption id="img-cap-new">Optimasi</figcaption>
+                </figure>
+              </div>
+
+              <a id="img-download-btn" class="btn-emerald btn-lg" download>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span id="img-download-label">Unduh Hasil</span>
+              </a>
+
+              <div class="secondary-actions">
+                <button type="button" id="img-reset-btn" class="btn-outline">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+                  <span>Proses File Lain</span>
+                </button>
+                <button type="button" id="img-copy-btn" class="btn-outline">
+                  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="9" y="9" width="13" height="13" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                  <span>Salin ke Clipboard</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
-
-      <div class="control-group" id="quality-group">
-        <label for="quality-slider">Kualitas: <span id="quality-val">80</span>%</label>
-        <input type="range" id="quality-slider" min="10" max="100" value="80" />
-      </div>
-
-      <div class="control-group">
-        <label for="max-width">Lebar Maksimal (px, opsional):</label>
-        <input type="number" id="max-width" placeholder="Contoh: 1280 (kosongkan = asli)" min="50" />
-      </div>
-
-      <button id="process-btn" class="btn-primary">Proses Gambar</button>
     </section>
 
-    <!-- Hasil -->
-    <section id="result" class="result hidden">
-      <div class="stats">
-        <div><span>Ukuran Asli:</span> <strong id="orig-size">-</strong></div>
-        <div><span>Ukuran Baru:</span> <strong id="new-size">-</strong></div>
-        <div><span>Penghematan:</span> <strong id="saved-pct">-</strong></div>
+    <!-- ==================== PANEL 2: PDF ==================== -->
+    <section id="panel-pdf" class="tool-panel">
+      <div class="workspace-grid">
+        <div class="col-left">
+          <div class="card">
+            <h2 class="card-title">Pilih Mode PDF</h2>
+            <div class="pill-group" id="pdf-mode-pills">
+              <button type="button" class="pill active" data-mode="compress">Kompres PDF</button>
+              <button type="button" class="pill" data-mode="img2pdf">Gambar &rarr; PDF</button>
+              <button type="button" class="pill" data-mode="pdf2img">PDF &rarr; Gambar</button>
+              <button type="button" class="pill" data-mode="merge">Gabung PDF</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2 class="card-title">Unggah File</h2>
+            <div id="pdf-dropzone" class="dropzone">
+              <div id="pdf-drop-empty" class="drop-empty">
+                <div class="drop-icon">
+                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                </div>
+                <p id="pdf-drop-hint">Tarik &amp; lepas file PDF di sini, atau <strong>klik untuk memilih</strong></p>
+                <small id="pdf-drop-sub">Mendukung file .pdf</small>
+              </div>
+              <div id="pdf-file-list" class="file-list hidden"></div>
+              <input type="file" id="pdf-input" accept="application/pdf" hidden />
+            </div>
+          </div>
+
+          <div class="card">
+            <h2 class="card-title">Pengaturan Output</h2>
+
+            <!-- Opsi Kompres PDF -->
+            <div id="pdf-opt-compress" class="mode-options">
+              <div class="field">
+                <label class="field-label">Tingkat Kompresi</label>
+                <div class="pill-group" id="pdf-compress-level">
+                  <button type="button" class="pill" data-scale="1.0" data-q="0.5">Ekstrem (Kecil)</button>
+                  <button type="button" class="pill active" data-scale="1.3" data-q="0.68">Seimbang</button>
+                  <button type="button" class="pill" data-scale="1.7" data-q="0.82">Kualitas Tinggi</button>
+                </div>
+                <small class="hint-text">Halaman dirender ulang menjadi gambar terkompresi agar ukuran PDF turun drastis.</small>
+              </div>
+            </div>
+
+            <!-- Opsi Gambar ke PDF -->
+            <div id="pdf-opt-img2pdf" class="mode-options hidden">
+              <div class="field">
+                <label class="field-label">Ukuran Halaman</label>
+                <div class="pill-group" id="pdf-page-size">
+                  <button type="button" class="pill active" data-size="a4">A4 (Standar)</button>
+                  <button type="button" class="pill" data-size="fit">Sesuai Ukuran Gambar</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Opsi PDF ke Gambar -->
+            <div id="pdf-opt-pdf2img" class="mode-options hidden">
+              <div class="field">
+                <label class="field-label">Format Gambar Output</label>
+                <div class="pill-group" id="pdf-out-imgfmt">
+                  <button type="button" class="pill active" data-fmt="image/jpeg">JPG (Ringan)</button>
+                  <button type="button" class="pill" data-fmt="image/png">PNG (Tajam)</button>
+                </div>
+              </div>
+              <div class="field">
+                <label class="field-label" for="pdf-render-scale">Resolusi Render: <strong id="pdf-scale-val">1.5x</strong></label>
+                <input type="range" id="pdf-render-scale" class="range-slider" min="1" max="2.5" step="0.25" value="1.5" />
+              </div>
+            </div>
+
+            <!-- Opsi Gabung PDF -->
+            <div id="pdf-opt-merge" class="mode-options hidden">
+              <p class="hint-text">Pilih 2 atau lebih file PDF. Urutan penggabungan mengikuti daftar file di atas.</p>
+            </div>
+
+            <button type="button" id="pdf-process-btn" class="btn-primary btn-lg" disabled>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+              <span id="pdf-process-label">Proses PDF</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="col-right">
+          <div class="card result-card">
+            <h2 class="card-title">Hasil Pemrosesan PDF</h2>
+
+            <div id="pdf-progress-wrap" class="progress-wrap hidden">
+              <div class="progress-bar"><div id="pdf-progress-fill" class="progress-fill"></div></div>
+              <p id="pdf-progress-text" class="progress-text">Memproses...</p>
+            </div>
+
+            <div id="pdf-result-empty" class="empty-state">
+              <div class="empty-icon">
+                <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+              </div>
+              <p>Pilih mode PDF, unggah file, lalu klik <strong>Proses PDF</strong>.</p>
+            </div>
+
+            <div id="pdf-result-body" class="hidden">
+              <div id="pdf-savings-banner" class="savings-banner"></div>
+              <div class="stats-grid" id="pdf-stats-grid">
+                <div class="stat-box">
+                  <span class="stat-label">Ukuran Asli</span>
+                  <strong id="pdf-stat-orig">-</strong>
+                </div>
+                <div class="stat-arrow">&rarr;</div>
+                <div class="stat-box">
+                  <span class="stat-label">Ukuran Baru</span>
+                  <strong id="pdf-stat-new" class="text-emerald">-</strong>
+                </div>
+                <div class="stat-box">
+                  <span class="stat-label">Info</span>
+                  <strong id="pdf-stat-info">-</strong>
+                </div>
+              </div>
+
+              <div id="pdf-preview-gallery" class="gallery-grid hidden"></div>
+
+              <a id="pdf-download-btn" class="btn-emerald btn-lg" download>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span id="pdf-download-label">Unduh Hasil</span>
+              </a>
+            </div>
+          </div>
+        </div>
       </div>
-      <img id="preview-img" alt="Pratinjau hasil" />
-      <a id="download-btn" class="btn-success" download>Unduh Hasil</a>
     </section>
+
+    <!-- ==================== PANEL 3: WORD (DOCX) ==================== -->
+    <section id="panel-docx" class="tool-panel">
+      <div class="workspace-grid">
+        <div class="col-left">
+          <div class="card">
+            <h2 class="card-title">Pilih Mode Word (.docx)</h2>
+            <div class="pill-group" id="docx-mode-pills">
+              <button type="button" class="pill active" data-mode="compress">Kompres DOCX</button>
+              <button type="button" class="pill" data-mode="to-pdf">DOCX &rarr; PDF</button>
+              <button type="button" class="pill" data-mode="to-txt">DOCX &rarr; Teks / HTML</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2 class="card-title">Unggah File Word</h2>
+            <div id="docx-dropzone" class="dropzone">
+              <div id="docx-drop-empty" class="drop-empty">
+                <div class="drop-icon">
+                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+                </div>
+                <p>Tarik &amp; lepas file <strong>.docx</strong> di sini, atau klik untuk memilih</p>
+                <small>Format teks &amp; tabel tetap utuh saat dikompres</small>
+              </div>
+              <div id="docx-drop-selected" class="file-chip hidden">
+                <div class="file-badge-icon docx-badge">W</div>
+                <div class="file-meta">
+                  <strong id="docx-filename">-</strong>
+                  <span class="ready-badge">&#10004; File siap diproses</span>
+                </div>
+                <button type="button" id="docx-change-btn" class="btn-outline btn-xs">Ganti file</button>
+              </div>
+              <input type="file" id="docx-input" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden />
+            </div>
+          </div>
+
+          <div class="card">
+            <h2 class="card-title">Pengaturan Output</h2>
+            <div id="docx-opt-compress" class="mode-options">
+              <div class="field">
+                <label class="field-label" for="docx-quality">Kualitas Gambar di Dalam DOCX: <strong id="docx-q-val">70%</strong></label>
+                <input type="range" id="docx-quality" class="range-slider" min="25" max="95" value="70" />
+              </div>
+              <div class="field">
+                <label class="field-label">Lebar Maksimal Gambar</label>
+                <div class="pill-group" id="docx-maxw-pills">
+                  <button type="button" class="pill" data-w="1024">1024px (Hemat)</button>
+                  <button type="button" class="pill active" data-w="1600">1600px (Seimbang)</button>
+                  <button type="button" class="pill" data-w="0">Asli</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="docx-opt-topdf" class="mode-options hidden">
+              <p class="hint-text">Dokumen akan dirender menjadi tata letak A4 yang bersih dan diunduh sebagai file PDF.</p>
+            </div>
+
+            <div id="docx-opt-totxt" class="mode-options hidden">
+              <p class="hint-text">Mengekstrak seluruh isi teks dokumen tanpa format yang berantakan.</p>
+            </div>
+
+            <button type="button" id="docx-process-btn" class="btn-primary btn-lg" disabled>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+              <span id="docx-process-label">Proses DOCX</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="col-right">
+          <div class="card result-card">
+            <h2 class="card-title">Hasil Pemrosesan Word</h2>
+
+            <div id="docx-progress-wrap" class="progress-wrap hidden">
+              <div class="progress-bar"><div id="docx-progress-fill" class="progress-fill"></div></div>
+              <p id="docx-progress-text" class="progress-text">Memproses...</p>
+            </div>
+
+            <div id="docx-result-empty" class="empty-state">
+              <div class="empty-icon">
+                <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
+              </div>
+              <p>Unggah file <strong>.docx</strong> untuk mengompres gambar di dalamnya atau mengonversi ke PDF / Teks.</p>
+            </div>
+
+            <div id="docx-result-body" class="hidden">
+              <div id="docx-savings-banner" class="savings-banner"></div>
+              <div class="stats-grid" id="docx-stats-grid">
+                <div class="stat-box">
+                  <span class="stat-label">Ukuran Asli</span>
+                  <strong id="docx-stat-orig">-</strong>
+                </div>
+                <div class="stat-arrow">&rarr;</div>
+                <div class="stat-box">
+                  <span class="stat-label">Ukuran Baru</span>
+                  <strong id="docx-stat-new" class="text-emerald">-</strong>
+                </div>
+                <div class="stat-box">
+                  <span class="stat-label">Detail</span>
+                  <strong id="docx-stat-info">-</strong>
+                </div>
+              </div>
+
+              <div id="docx-preview-box" class="doc-preview hidden"></div>
+
+              <a id="docx-download-btn" class="btn-emerald btn-lg" download>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span id="docx-download-label">Unduh Hasil</span>
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== PANEL 4: POWERPOINT (PPTX) ==================== -->
+    <section id="panel-pptx" class="tool-panel">
+      <div class="workspace-grid">
+        <div class="col-left">
+          <div class="card">
+            <h2 class="card-title">Pilih Mode PowerPoint (.pptx)</h2>
+            <div class="pill-group" id="pptx-mode-pills">
+              <button type="button" class="pill active" data-mode="compress">Kompres PPTX</button>
+              <button type="button" class="pill" data-mode="extract-img">Ekstrak Gambar</button>
+              <button type="button" class="pill" data-mode="extract-txt">Ekstrak Teks Slide</button>
+            </div>
+          </div>
+
+          <div class="card">
+            <h2 class="card-title">Unggah File Presentasi</h2>
+            <div id="pptx-dropzone" class="dropzone">
+              <div id="pptx-drop-empty" class="drop-empty">
+                <div class="drop-icon">
+                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+                </div>
+                <p>Tarik &amp; lepas file <strong>.pptx</strong> di sini, atau klik untuk memilih</p>
+                <small>Tata letak slide &amp; animasi tetap 100% utuh</small>
+              </div>
+              <div id="pptx-drop-selected" class="file-chip hidden">
+                <div class="file-badge-icon pptx-badge">P</div>
+                <div class="file-meta">
+                  <strong id="pptx-filename">-</strong>
+                  <span class="ready-badge">&#10004; File siap diproses</span>
+                </div>
+                <button type="button" id="pptx-change-btn" class="btn-outline btn-xs">Ganti file</button>
+              </div>
+              <input type="file" id="pptx-input" accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation" hidden />
+            </div>
+          </div>
+
+          <div class="card">
+            <h2 class="card-title">Pengaturan Output</h2>
+            <div id="pptx-opt-compress" class="mode-options">
+              <div class="field">
+                <label class="field-label" for="pptx-quality">Kualitas Gambar di Slide: <strong id="pptx-q-val">70%</strong></label>
+                <input type="range" id="pptx-quality" class="range-slider" min="25" max="95" value="70" />
+              </div>
+              <div class="field">
+                <label class="field-label">Lebar Maksimal Gambar</label>
+                <div class="pill-group" id="pptx-maxw-pills">
+                  <button type="button" class="pill" data-w="1280">1280px (HD)</button>
+                  <button type="button" class="pill active" data-w="1920">1920px (Full HD)</button>
+                  <button type="button" class="pill" data-w="0">Asli</button>
+                </div>
+              </div>
+            </div>
+
+            <div id="pptx-opt-img" class="mode-options hidden">
+              <p class="hint-text">Mengekstrak seluruh gambar media dari dalam presentasi untuk diunduh satu per satu atau sebagai ZIP.</p>
+            </div>
+
+            <div id="pptx-opt-txt" class="mode-options hidden">
+              <p class="hint-text">Membaca teks dari setiap slide secara berurutan untuk disalin atau disimpan sebagai file .txt.</p>
+            </div>
+
+            <button type="button" id="pptx-process-btn" class="btn-primary btn-lg" disabled>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+              <span id="pptx-process-label">Proses PPTX</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="col-right">
+          <div class="card result-card">
+            <h2 class="card-title">Hasil Pemrosesan PowerPoint</h2>
+
+            <div id="pptx-progress-wrap" class="progress-wrap hidden">
+              <div class="progress-bar"><div id="pptx-progress-fill" class="progress-fill"></div></div>
+              <p id="pptx-progress-text" class="progress-text">Memproses...</p>
+            </div>
+
+            <div id="pptx-result-empty" class="empty-state">
+              <div class="empty-icon">
+                <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
+              </div>
+              <p>Unggah file <strong>.pptx</strong> untuk mengompres ukuran presentasi atau mengekstrak gambar &amp; teks slide.</p>
+            </div>
+
+            <div id="pptx-result-body" class="hidden">
+              <div id="pptx-savings-banner" class="savings-banner"></div>
+              <div class="stats-grid" id="pptx-stats-grid">
+                <div class="stat-box">
+                  <span class="stat-label">Ukuran Asli</span>
+                  <strong id="pptx-stat-orig">-</strong>
+                </div>
+                <div class="stat-arrow">&rarr;</div>
+                <div class="stat-box">
+                  <span class="stat-label">Ukuran Baru</span>
+                  <strong id="pptx-stat-new" class="text-emerald">-</strong>
+                </div>
+                <div class="stat-box">
+                  <span class="stat-label">Detail</span>
+                  <strong id="pptx-stat-info">-</strong>
+                </div>
+              </div>
+
+              <div id="pptx-preview-gallery" class="gallery-grid hidden"></div>
+              <div id="pptx-preview-text" class="doc-preview hidden"></div>
+
+              <a id="pptx-download-btn" class="btn-emerald btn-lg" download>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                <span id="pptx-download-label">Unduh Hasil</span>
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
   </main>
 
-  <script src="./app.js"></script>
+  <!-- PRIVACY FOOTER -->
+  <footer class="privacy-footer">
+    <div class="footer-inner">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
+      <span>File Anda 100% aman: Semua proses konversi dan kompresi dilakukan di browser Anda, tanpa internet atau upload ke server.</span>
+    </div>
+  </footer>
+
+  <!-- Toast Notification -->
+  <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <!-- External Client-Side Libraries (otomatis di-cache oleh Service Worker) -->
+  <script src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/mammoth/1.6.0/mammoth.browser.min.js" defer></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/html2pdf.js/0.10.1/html2pdf.bundle.min.js" defer></script>
+
+  <!-- App Modules -->
+  <script src="./js/app.js" defer></script>
+  <script src="./js/image-tool.js" defer></script>
+  <script src="./js/pdf-tool.js" defer></script>
+  <script src="./js/office-tool.js" defer></script>
 </body>
 </html>
