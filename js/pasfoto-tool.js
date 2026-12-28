@@ -428,6 +428,44 @@
     renderEditor();
   });
 
+  // Catat riwayat saat selesai menggeser slider atau menggeser foto
+  zoomSlider.addEventListener('change', saveHistory);
+  rotateSlider.addEventListener('change', saveHistory);
+  ['pointerup', 'mouseup', 'touchend'].forEach((evt) => {
+    editorCanvasEl.addEventListener(evt, () => setTimeout(saveHistory, 0));
+  });
+
+  // Tombol Undo & Redo
+  undoBtn.addEventListener('click', () => {
+    if (historyIndex > 0) {
+      historyIndex--;
+      applySnapshot(historyStack[historyIndex]);
+    }
+  });
+
+  redoBtn.addEventListener('click', () => {
+    if (historyIndex < historyStack.length - 1) {
+      historyIndex++;
+      applySnapshot(historyStack[historyIndex]);
+    }
+  });
+
+  // Shortcut Ctrl+Z / Ctrl+Y di desktop
+  document.addEventListener('keydown', (e) => {
+    if (pfSection.classList.contains('hidden')) return;
+    if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (!mod) return;
+
+    if (e.key.toLowerCase() === 'z' && !e.shiftKey) {
+      e.preventDefault();
+      undoBtn.click();
+    } else if (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey)) {
+      e.preventDefault();
+      redoBtn.click();
+    }
+  });
+
   guideToggle.addEventListener('change', renderEditor);
   colorModePills.forEach(p => {
   p.addEventListener('click', () => {
