@@ -265,3 +265,34 @@ window.FileTools = window.FileTools || {};
     }
   });
 })();
+/* === APP INFO MODAL === */
+(() => {
+  const infoModal = document.getElementById('info-modal');
+  const openInfoBtns = document.querySelectorAll('#open-info-btn, #header-info-btn');
+  const infoBackdrop = document.getElementById('info-modal-backdrop');
+  const infoCloseBtn = document.getElementById('info-close-btn');
+  const infoCloseX = document.getElementById('info-close-x');
+
+  if (!infoModal) return;
+
+  function openInfoModal() {
+    infoModal.classList.remove('hidden');
+    document.body.style.overflow = 'hidden';
+  }
+
+  function closeInfoModal() {
+    infoModal.classList.add('hidden');
+    document.body.style.overflow = '';
+  }
+
+  openInfoBtns.forEach((btn) => btn.addEventListener('click', openInfoModal));
+  if (infoBackdrop) infoBackdrop.addEventListener('click', closeInfoModal);
+  if (infoCloseBtn) infoCloseBtn.addEventListener('click', closeInfoModal);
+  if (infoCloseX) infoCloseX.addEventListener('click', closeInfoModal);
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && !infoModal.classList.contains('hidden')) {
+      closeInfoModal();
+    }
+  });
+})();
