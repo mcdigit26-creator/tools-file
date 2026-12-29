@@ -303,6 +303,7 @@
   let activePrintFileRef = null;
   let activePrintKopStats = null;
   let activePrintFmtStats = null;
+  let activePrintSectionSizes = null;
 
   function escapeHtmlTitle(str) {
     return String(str || 'dokumen')
@@ -321,47 +322,176 @@
     activePrintBaseName = 'dokumen';
     activePrintKopStats = null;
     activePrintFmtStats = null;
+    activePrintSectionSizes = null;
     if (docxPrintPdfBtn) docxPrintPdfBtn.classList.add('hidden');
   }
 
-  function getPageSizeCss(sectionEl) {
-    const wPx = Math.max(sectionEl.offsetWidth || 794, 200);
-    const hPx = Math.max(sectionEl.offsetHeight || 1123, 200);
-    const wPt = +(wPx * 0.75).toFixed(1);
-    const hPt = +(hPx * 0.75).toFixed(1);
-    const near = (a, b) => Math.abs(a - b) <= 10;
+  const isMobileDevice = () =>
+    /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '') ||
+    (window.matchMedia && window.matchMedia('(max-width: 768px)').matches);
 
-    if (near(wPt, 595.3) && near(hPt, 841.9)) return { sizeCss: 'A4 portrait', wPt: 595.3, hPt: 841.9 };
-    if (near(wPt, 841.9) && near(hPt, 595.3)) return { sizeCss: 'A4 landscape', wPt: 841.9, hPt: 595.3 };
-    if (near(wPt, 612) && near(hPt, 792)) return { sizeCss: 'letter portrait', wPt: 612, hPt: 792 };
-    if (near(wPt, 792) && near(hPt, 612)) return { sizeCss: 'letter landscape', wPt: 792, hPt: 612 };
-    return { sizeCss: `${wPt}pt ${hPt}pt`, wPt, hPt };
+  function getMedian(values) {
+    const valid = values.filter(v => Number.isFinite(v) && v > 0).sort((a, b) => a - b);
+    if (!valid.length) return 0;
+    const mid = Math.floor(valid.length / 2);
+    return valid.length % 2 ? valid[mid] : (valid[mid - 1] + valid[mid]) / 2;
   }
 
-  function injectVectorPrintStyles(iframe, pageEls) {
+  function classifyPaperSize(wPxRaw, hPxRaw) {
+    const wPx = Math.max(wPxRaw || 793.7, 200);
+    const hPx = Math.max(hPxRaw || 1122.5, 200);
+    const wPt = +(wPx * 0.75).toFixed(1);
+    const hPt = +(hPx * 0.75).toFixed(1);
+    const near = (a, b) => Math.abs(a - b) <= 12;
+
+    if (near(wPt, 595.3) && near(hPt, 841.9)) return { sizeCss: 'A4 portrait', wPt: 595.3, hPt: 841.9, wPx: 793.7, hPx: 1122.5 };
+    if (near(wPt, 841.9) && near(hPt, 595.3)) return { sizeCss: 'A4 landscape', wPt: 841.9, hPt: 595.3, wPx: 1122.5, hPx: 793.7 };
+    if (near(wPt, 612) && near(hPt, 792)) return { sizeCss: 'letter portrait', wPt: 612, hPt: 792, wPx: 816, hPx: 1056 };
+    if (near(wPt, 792) && near(hPt, 612)) return { sizeCss: 'letter landscape', wPt: 792, hPt: 612, wPx: 1056, hPx: 816 };
+    return { sizeCss: `${wPt}pt ${hPt}pt`, wPt, hPt, wPx, hPx };
+  }
+
+  // Tentukan ukuran kertas PDF dari w:pgSz atau MEDIAN halaman (tidak lagi tertipu pageEls[0] yang melar)
+  function pickDominantSizePair(pairs) {
+    const valid = pairs.filter(p => p && Number.isFinite(p.w) && Number.isFinite(p.h) && p.w >= 200 && p.h >= 200);
+    if (!valid.length) return null;
+    // Kelompokkan pasangan (w, h) yang mirip agar campuran portrait + landscape tidak tercampur jadi kotak
+    const buckets = new Map();
+    valid.forEach(p => {
+      const key = `${Math.round(p.w / 10) * 10}x${Math.round(p.h / 10) * 10}`;
+      const b = buckets.get(key) || { count: 0, ws: [], hs: [] };
+      b.count++;
+      b.ws.push(p.w);
+      b.hs.push(p.h);
+      buckets.set(key, b);
+    });
+    let best = null;
+    buckets.forEach(b => {
+      if (!best || b.count > best.count) best = b;
+    });
+    return { w: getMedian(best.ws), h: getMedian(best.hs) };
+  }
+
+  function getPageSizeCss(pageEls, sectionSizes) {
+    const list = Array.isArray(pageEls) ? pageEls : (pageEls ? [pageEls] : []);
+    const xmlPairs = (sectionSizes || [])
+      .filter(s => s && s.width >= 200 && s.height >= 200)
+      .map(s => ({ w: s.width, h: s.height }));
+    const domPairs = list.map(el => ({ w: el.offsetWidth || 0, h: el.offsetHeight || 0 }));
+
+    const picked = pickDominantSizePair(xmlPairs) || pickDominantSizePair(domPairs);
+    const wPx = picked ? picked.w : 793.7;   // default A4 96 DPI
+    const hPx = picked ? picked.h : 1122.5;
+    return classifyPaperSize(wPx, hPx);
+  }
+
+  // Jaga tabel body agar tidak melebar melewati batas margin kanan kertas
+  function constrainOverflowingTables(iframeDoc, iframeWin, pageEls) {
+    let adjusted = 0;
+    pageEls.forEach(sec => {
+      const secRect = sec.getBoundingClientRect();
+      if (secRect.width < 200) return;
+      const cs = iframeWin.getComputedStyle(sec);
+      const padL = parseFloat(cs.paddingLeft) || 0;
+      const padR = parseFloat(cs.paddingRight) || 0;
+      const contentW = Math.max(100, secRect.width - padL - padR);
+      const contentRight = secRect.right - padR;
+
+      sec.querySelectorAll('table').forEach(tbl => {
+        if (tbl.closest('header') || tbl.closest('footer')) return;
+        if (tbl.parentElement && tbl.parentElement.closest('table')) return;
+        const rect = tbl.getBoundingClientRect();
+        if (rect.width <= contentW + 2 && rect.right <= contentRight + 2) return;
+
+        // Jika tabel keluar karena lebarnya > contentW atau menjorok ke kanan, paksa muat ke area konten
+        const startLeft = Math.max(rect.left, secRect.left + padL);
+        const targetW = Math.max(100, Math.min(contentW, contentRight - startLeft));
+        const ratio = rect.width > 0 ? targetW / rect.width : 1;
+
+        const cols = Array.from(tbl.querySelectorAll(':scope > colgroup > col'));
+        cols.forEach(col => {
+          const cw = col.getBoundingClientRect().width || parseFloat(col.style.width) || 0;
+          if (cw > 0) col.style.setProperty('width', `${(cw * ratio).toFixed(2)}px`, 'important');
+        });
+
+        // Jika tidak ada colgroup, kecilkan lebar inline sel baris pertama secara proporsional
+        if (!cols.length) {
+          const firstRow = tbl.querySelector('tr');
+          if (firstRow) {
+            Array.from(firstRow.children).forEach(cell => {
+              const rawW = parseFloat(cell.style.width);
+              if (Number.isFinite(rawW) && rawW > 0 && /px|pt/i.test(cell.style.width)) {
+                const unit = /pt/i.test(cell.style.width) ? 'pt' : 'px';
+                cell.style.setProperty('width', `${(rawW * ratio).toFixed(2)}${unit}`, 'important');
+              }
+            });
+          }
+        }
+
+        tbl.style.setProperty('width', `${targetW.toFixed(2)}px`, 'important');
+        tbl.style.setProperty('max-width', '100%', 'important');
+        tbl.style.setProperty('table-layout', 'fixed', 'important');
+        tbl.style.setProperty('box-sizing', 'border-box', 'important');
+        if (rect.left < secRect.left + padL - 2) {
+          tbl.style.setProperty('margin-left', '0px', 'important');
+        }
+
+        tbl.querySelectorAll('th, td').forEach(cell => {
+          cell.style.setProperty('overflow-wrap', 'anywhere', 'important');
+          cell.style.setProperty('word-break', 'break-word', 'important');
+          cell.style.setProperty('box-sizing', 'border-box', 'important');
+        });
+        adjusted++;
+      });
+    });
+    return adjusted;
+  }
+
+  // Aturan cetak vektor: JANGAN memaksa break-inside: avoid pada halaman yang melebihi tinggi kertas
+  function injectVectorPrintStyles(iframe, pageEls, sectionSizes) {
     const iframeDoc = iframe && iframe.contentDocument;
     if (!iframeDoc || !pageEls.length) return;
 
     const oldStyle = iframeDoc.getElementById('docx-print-rules');
     if (oldStyle) oldStyle.remove();
 
-    const pageSize = getPageSizeCss(pageEls[0]);
+    const pageSize = getPageSizeCss(pageEls, sectionSizes);
+    const defaultIsLand = pageSize.wPt > pageSize.hPt + 20;
+    const altPageCss = classifyPaperSize(pageSize.hPx, pageSize.wPx);
+    let needsAltNamedPage = false;
     let perPageRules = '';
 
     pageEls.forEach((el, idx) => {
       el.setAttribute('data-print-page', String(idx));
-      const elH = Math.ceil(el.offsetHeight || 0);
-      const elWPt = Math.ceil((el.offsetWidth || 794) * 0.75);
-      const elHPt = elH * 0.75;
+      const elW = Math.ceil(el.offsetWidth || pageSize.wPx);
+      const elH = Math.ceil(Math.max(el.offsetHeight || 0, el.scrollHeight || 0));
+      const elWPt = +(elW * 0.75).toFixed(1);
+      const elHPt = +(elH * 0.75).toFixed(1);
 
-      // Kurangi 2pt hanya bila isi pas satu halaman agar tidak muncul halaman kosong ekstra
-      if (Math.abs(elHPt - pageSize.hPt) <= 6 && el.scrollHeight <= elH + 2) {
-        perPageRules += `section.docx[data-print-page="${idx}"] { min-height: ${Math.max(100, pageSize.hPt - 2).toFixed(1)}pt !important; }\n`;
+      const elIsAltOrient = defaultIsLand
+        ? (elHPt > elWPt + 60)
+        : (elWPt > elHPt + 60);
+      const targetPaper = elIsAltOrient ? altPageCss : pageSize;
+      if (elIsAltOrient) needsAltNamedPage = true;
+
+      const pageRuleProp = elIsAltOrient ? 'page: docx-alt-orient;' : '';
+
+      if (elHPt <= targetPaper.hPt + 6) {
+        // Muat 1 halaman -> kunci tinggi aman -2pt agar tidak muncul halaman kosong ekstra
+        perPageRules += `section.docx[data-print-page="${idx}"] { ${pageRuleProp} box-sizing: border-box !important; height: ${Math.max(100, targetPaper.hPt - 2).toFixed(1)}pt !important; min-height: 0 !important; break-inside: avoid; page-break-inside: avoid; overflow: hidden !important; }\n`;
+      } else {
+        // Halaman melar (mis. Daftar Isi panjang / 2 sampul menyatu) -> biar mengalir ke halaman berikut tanpa shrink 59%!
+        perPageRules += `section.docx[data-print-page="${idx}"] { ${pageRuleProp} box-sizing: border-box !important; height: auto !important; min-height: 0 !important; break-inside: auto !important; page-break-inside: auto !important; overflow: visible !important; overflow-x: clip !important; }\n`;
       }
-      if (Math.abs(elWPt - pageSize.wPt) > 10) {
-        perPageRules += `section.docx[data-print-page="${idx}"] { width: ${elWPt}pt !important; }\n`;
+
+      if (!elIsAltOrient && elWPt > targetPaper.wPt + 12) {
+        perPageRules += `section.docx[data-print-page="${idx}"] { width: ${targetPaper.wPt.toFixed(1)}pt !important; }\n`;
       }
     });
+
+    const altPageBlock = needsAltNamedPage
+      ? `@page docx-alt-orient { size: ${altPageCss.sizeCss}; margin: 0; }`
+      : '';
 
     const printStyle = iframeDoc.createElement('style');
     printStyle.id = 'docx-print-rules';
@@ -370,10 +500,12 @@
         size: ${pageSize.sizeCss};
         margin: 0;
       }
+      ${altPageBlock}
       @media print {
         html, body {
           margin: 0 !important;
           padding: 0 !important;
+          width: ${needsAltNamedPage ? 'auto' : pageSize.wPt.toFixed(1) + 'pt'} !important;
           background: #ffffff !important;
           -webkit-print-color-adjust: exact !important;
           print-color-adjust: exact !important;
@@ -387,17 +519,14 @@
           padding: 0 !important;
           margin: 0 !important;
           display: block !important;
+          width: ${needsAltNamedPage ? 'auto' : pageSize.wPt.toFixed(1) + 'pt'} !important;
         }
         section.docx {
           margin: 0 !important;
           box-shadow: none !important;
           border: none !important;
-          overflow: visible !important;
-          overflow-x: clip !important;
           break-after: page;
           page-break-after: always;
-          break-inside: avoid;
-          page-break-inside: avoid;
         }
         section.docx:last-of-type {
           break-after: auto !important;
@@ -407,6 +536,51 @@
       }
     `;
     iframeDoc.head.appendChild(printStyle);
+  }
+
+  // Cari baris piksel putih terdekat agar pemotongan halaman raster tidak membelah huruf
+  function findCleanBreakY(ctx, w, idealY, searchRadius) {
+    const startY = Math.max(10, Math.floor(idealY - searchRadius));
+    const endY = Math.min(ctx.canvas.height - 10, Math.floor(idealY));
+    const h = endY - startY;
+    if (h <= 4) return Math.floor(idealY);
+
+    const data = ctx.getImageData(0, startY, w, h).data;
+    const stepX = Math.max(1, Math.floor(w / 180));
+    let bestY = Math.floor(idealY);
+    let bestScore = Infinity;
+
+    for (let row = h - 1; row >= 0; row--) {
+      let darkCount = 0;
+      const rowOffset = row * w * 4;
+      for (let x = 0; x < w; x += stepX) {
+        const i = rowOffset + x * 4;
+        if (data[i] < 240 || data[i + 1] < 240 || data[i + 2] < 240) darkCount++;
+      }
+      if (darkCount === 0) return startY + row;
+      if (darkCount < bestScore) {
+        bestScore = darkCount;
+        bestY = startY + row;
+      }
+    }
+    return bestY;
+  }
+
+  function isCanvasMostlyBlank(ctx, w, h) {
+    const stepX = Math.max(1, Math.floor(w / 80));
+    const stepY = Math.max(1, Math.floor(h / 80));
+    const data = ctx.getImageData(0, 0, w, h).data;
+    let nonWhite = 0;
+    let total = 0;
+    for (let y = 0; y < h; y += stepY) {
+      const rowOff = y * w * 4;
+      for (let x = 0; x < w; x += stepX) {
+        const i = rowOff + x * 4;
+        if (data[i] < 242 || data[i + 1] < 242 || data[i + 2] < 242) nonWhite++;
+        total++;
+      }
+    }
+    return total > 0 && (nonWhite / total) < 0.001;
   }
 
   // Pemetaan nama font Word -> fallback ber-metrik setara agar lebar baris/titik akurat
@@ -423,6 +597,8 @@
     'tahoma': ['Tahoma', 'Arimo', 'Arial', 'sans-serif'],
     'cambria': ['Cambria', 'Caladea', 'Georgia', 'serif'],
     'times new roman': ['Times New Roman', 'Tinos', 'serif'],
+    'timesnewroman': ['Times New Roman', 'Tinos', 'serif'],
+    'timesnewromanpsmt': ['Times New Roman', 'Tinos', 'serif'],
     'georgia': ['Georgia', 'Caladea', 'serif']
   };
 
@@ -477,7 +653,7 @@
       }
       const clean = tok.replace(/^['"]|['"]$/g, '').trim();
       const lower = clean.toLowerCase();
-      if (lower === 'times new roman' && remapTimesToFont) {
+      if (/^times(\s*new\s*roman|newroman(psmt)?)$/i.test(clean) && remapTimesToFont) {
         const mapped = DOCX_FONT_MAP[remapTimesToFont.toLowerCase()];
         if (mapped) {
           mapped.forEach(pushUnique);
@@ -661,6 +837,7 @@
   async function readDocxFormattingModel(arrayBuffer) {
     const model = {
       sectionMargins: [],
+      sectionSizes: [],
       themeFonts: { major: null, minor: null },
       docDefaultFont: null,
       docDefaultFontSizePt: null,
@@ -851,8 +1028,19 @@
         }
       }
 
-      // Margin section (w:pgMar)
+      // Ukuran kertas (w:pgSz) & margin section (w:pgMar)
       const sectNodes = Array.from(doc.getElementsByTagName('*')).filter(el => el.localName === 'sectPr');
+      model.sectionSizes = sectNodes.map(sect => {
+        const pgSz = getXmlChild(sect, 'pgSz');
+        if (!pgSz) return null;
+        let width = twipToPx(getWAttr(pgSz, 'w', W_NS));
+        let height = twipToPx(getWAttr(pgSz, 'h', W_NS));
+        const orient = (getWAttr(pgSz, 'orient', W_NS) || '').toLowerCase();
+        if (orient === 'landscape' && width && height && width < height) {
+          const tmp = width; width = height; height = tmp;
+        }
+        return { width, height, orient };
+      });
       model.sectionMargins = sectNodes.map(sect => {
         const pgMar = getXmlChild(sect, 'pgMar');
         if (!pgMar) return null;
@@ -1430,6 +1618,8 @@
         if (r.width <= 10 || r.height <= 10) return;
 
         const inHeader = !!el.closest('header');
+        // Hindari diagram/bagan di bagian atas halaman isi (hal. 2+) dianggap sebagai kop surat
+        if (!inHeader && pageIdx > 0) return;
         const topFromSec = r.top - secRectInit.top;
         const maxTop = Math.min(340, secRectInit.height * 0.32);
         if (topFromSec < -80 || topFromSec > maxTop) return;
@@ -1777,11 +1967,39 @@
       // 1) Terapkan font & alignment asli XML dulu agar wrapping baris/tabel selesai sebelum menunggu font & hitung kop
       const fmtStats = applyDocxXmlFormatting(iframeDoc, iframeWin, pageEls, fmtModel);
 
-      // 2) Tunggu font pengganti (Carlito/Arimo/Tinos/Caladea) & seluruh gambar selesai dimuat
-      if (iframeDoc.fonts && iframeDoc.fonts.ready) {
+      // 2) Pastikan stylesheet Google Fonts selesai & paksa unduh font pengganti agar tidak jatuh ke Noto Serif
+      const gfLinks = Array.from(iframeDoc.querySelectorAll('link[rel="stylesheet"]')).filter(lk => !lk.sheet);
+      if (gfLinks.length) {
+        await Promise.race([
+          Promise.all(gfLinks.map(lk => new Promise(res => {
+            lk.addEventListener('load', res, { once: true });
+            lk.addEventListener('error', res, { once: true });
+          }))),
+          new Promise(res => setTimeout(res, 3000))
+        ]);
+      }
+
+      if (iframeDoc.fonts && iframeDoc.fonts.load) {
+        const fontLoads = [
+          iframeDoc.fonts.load('400 12pt Tinos'),
+          iframeDoc.fonts.load('700 12pt Tinos'),
+          iframeDoc.fonts.load('italic 400 12pt Tinos'),
+          iframeDoc.fonts.load('italic 700 12pt Tinos'),
+          iframeDoc.fonts.load('400 12pt Carlito'),
+          iframeDoc.fonts.load('700 12pt Carlito'),
+          iframeDoc.fonts.load('400 12pt Arimo'),
+          iframeDoc.fonts.load('700 12pt Arimo'),
+          iframeDoc.fonts.load('400 12pt Caladea'),
+          iframeDoc.fonts.load('700 12pt Caladea')
+        ];
+        await Promise.race([
+          Promise.allSettled(fontLoads).then(() => iframeDoc.fonts.ready),
+          new Promise(res => setTimeout(res, 6000))
+        ]);
+      } else if (iframeDoc.fonts && iframeDoc.fonts.ready) {
         await Promise.race([
           iframeDoc.fonts.ready,
-          new Promise(res => setTimeout(res, 3500))
+          new Promise(res => setTimeout(res, 6000))
         ]);
       }
 
@@ -1798,17 +2016,19 @@
         iframeWin.requestAnimationFrame(() => iframeWin.requestAnimationFrame(res))
       );
 
-      // 3) Rapikan margin kiri-kanan & atas-bawah apabila kop surat menggunakan gambar
+      // 3) Rapikan margin kop surat & batasi lebar tabel body yang melampaui margin kanan
       const kopStats = normalizeKopSuratMargins(iframeDoc, iframeWin, pageEls, fmtModel.sectionMargins);
-      console.info('[Convertools DOCX v5] Format & alignment:', fmtStats, '| Kop surat:', kopStats);
+      const tablesConstrained = constrainOverflowingTables(iframeDoc, iframeWin, pageEls);
+      fmtStats.tablesConstrained = tablesConstrained;
+      console.info('[Convertools DOCX v6] Format & alignment:', fmtStats, '| Kop surat:', kopStats, '| Tabel dirapikan:', tablesConstrained);
 
       await new Promise(res => iframeWin.requestAnimationFrame(res));
 
       iframe.style.width = `${Math.max(1200, iframeDoc.body.scrollWidth + 160)}px`;
       iframe.style.height = `${Math.max(1800, iframeDoc.body.scrollHeight + 160)}px`;
 
-      injectVectorPrintStyles(iframe, pageEls);
-      return { iframe, iframeDoc, pageEls, kopStats, fmtStats };
+      injectVectorPrintStyles(iframe, pageEls, fmtModel.sectionSizes);
+      return { iframe, iframeDoc, pageEls, kopStats, fmtStats, sectionSizes: fmtModel.sectionSizes };
     } catch (err) {
       iframe.remove();
       throw err;
@@ -1823,17 +2043,30 @@
 
     const prevTitle = document.title;
     let restored = false;
+    let focusTimer = null;
+    const onFocusRestore = () => {
+      if (focusTimer) clearTimeout(focusTimer);
+      focusTimer = setTimeout(restoreTitle, 1500);
+    };
     const restoreTitle = () => {
       if (restored) return;
       restored = true;
+      if (focusTimer) clearTimeout(focusTimer);
       document.title = prevTitle;
+      window.removeEventListener('focus', onFocusRestore);
+      window.removeEventListener('afterprint', restoreTitle);
+      if (iframe && iframe.contentWindow) {
+        try { iframe.contentWindow.removeEventListener('afterprint', restoreTitle); } catch (_) {}
+      }
     };
 
     try {
       document.title = baseName || 'dokumen';
       iframe.contentWindow.addEventListener('afterprint', restoreTitle, { once: true });
       window.addEventListener('afterprint', restoreTitle, { once: true });
-      setTimeout(restoreTitle, 1500);
+      window.addEventListener('focus', onFocusRestore, { once: true });
+      // Beri waktu cukup lama agar dialog Save as PDF di HP tetap memakai nama file asli
+      setTimeout(restoreTitle, 30000);
 
       iframe.contentWindow.focus();
       iframe.contentWindow.print();
@@ -2052,6 +2285,7 @@
         activePrintFileRef = docxFile;
         activePrintKopStats = rendered.kopStats;
         activePrintFmtStats = rendered.fmtStats;
+        activePrintSectionSizes = rendered.sectionSizes;
         setP(100, 'Membuka dialog cetak PDF vektor...');
         docxProgWrap.classList.add('hidden');
         triggerIframePrint(activePrintIframe, activePrintBaseName);
@@ -2114,12 +2348,56 @@
             activePrintFileRef = docxFile;
             activePrintKopStats = rendered.kopStats;
             activePrintFmtStats = rendered.fmtStats;
+            activePrintSectionSizes = rendered.sectionSizes;
           }
+
+          const paper = getPageSizeCss(pageEls, activePrintSectionSizes);
+          const mobile = isMobileDevice();
+          const usePng = pageEls.length <= 10;
+          const jpegQ = pageEls.length > 25 ? 0.78 : (pageEls.length > 10 ? 0.85 : 0.92);
+          const baseScale = pageEls.length <= 10 ? 2 : (pageEls.length <= 25 ? (mobile ? 1.5 : 1.75) : (mobile ? 1.25 : 1.5));
+          const maxPixels = mobile ? 6000000 : 12000000;
+          const MAX_PREVIEWS = mobile ? 6 : 10;
 
           const pdfDoc = await window.PDFLib.PDFDocument.create();
           docxPreview.innerHTML = '';
           const previewFrag = document.createDocumentFragment();
-          const usePng = pageEls.length <= 10;
+          let totalOutPages = 0;
+          let previewCount = 0;
+
+          const embedSlice = async (srcCanvas, wPt, hPt, pageIdxHuman) => {
+            const blob = await new Promise(r =>
+              usePng ? srcCanvas.toBlob(r, 'image/png') : srcCanvas.toBlob(r, 'image/jpeg', jpegQ)
+            );
+            if (!blob) {
+              throw new Error(`Memori browser tidak cukup saat merender halaman ${pageIdxHuman}. Gunakan tombol Cetak / Simpan PDF (Vektor).`);
+            }
+            const bytes = await blob.arrayBuffer();
+            const pdfImg = usePng ? await pdfDoc.embedPng(bytes) : await pdfDoc.embedJpg(bytes);
+            const pg = pdfDoc.addPage([wPt, hPt]);
+
+            // Jaga rasio aspek & tempelkan di bagian atas halaman agar konten pendek tidak melar vertikal
+            const imgScale = Math.min(wPt / Math.max(1, srcCanvas.width), hPt / Math.max(1, srcCanvas.height));
+            const drawW = srcCanvas.width * imgScale;
+            const drawH = srcCanvas.height * imgScale;
+            pg.drawImage(pdfImg, {
+              x: (wPt - drawW) / 2,
+              y: hPt - drawH,
+              width: drawW,
+              height: drawH
+            });
+            totalOutPages++;
+
+            if (previewCount < MAX_PREVIEWS) {
+              const thumb = document.createElement('img');
+              thumb.src = srcCanvas.toDataURL('image/jpeg', 0.65);
+              thumb.alt = `Halaman ${totalOutPages}`;
+              thumb.style.cssText =
+                'width:100%;display:block;margin-bottom:10px;border:1px solid #cbd5e1;border-radius:4px;background:#fff;';
+              previewFrag.appendChild(thumb);
+              previewCount++;
+            }
+          };
 
           for (let i = 0; i < pageEls.length; i++) {
             const el = pageEls[i];
@@ -2134,11 +2412,23 @@
             const rawScrollW = Math.max(el.scrollWidth, rect.width);
             const captureW = Math.ceil(rawScrollW - el.offsetWidth <= 4 ? el.offsetWidth : rawScrollW);
             const captureH = Math.ceil(Math.max(el.offsetHeight, el.scrollHeight, rect.height));
+            const safeScale = Math.max(
+              1.0,
+              Math.min(baseScale, Math.sqrt(maxPixels / Math.max(1, captureW * captureH)))
+            );
+
+            // Deteksi bila section ini genuinely berorientasi berbeda dari kertas median dokumen
+            const isAltOrient = (paper.wPt > paper.hPt + 20)
+              ? (captureH > captureW + 60)
+              : (captureW > captureH + 60);
+            const pagePaper = isAltOrient
+              ? { wPt: paper.hPt, hPt: paper.wPt }
+              : { wPt: paper.wPt, hPt: paper.hPt };
 
             const canvas = await window.html2canvas(el, {
-              scale: 2,
+              scale: safeScale,
               useCORS: true,
-              allowTaint: true,
+              allowTaint: false,
               backgroundColor: '#ffffff',
               logging: false,
               x: 0,
@@ -2163,21 +2453,52 @@
               }
             });
 
-            const pdfImg = usePng
-              ? await pdfDoc.embedPng(await (await new Promise(r => canvas.toBlob(r, 'image/png'))).arrayBuffer())
-              : await pdfDoc.embedJpg(await (await new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.94))).arrayBuffer());
+            const sliceMaxPxH = Math.max(100, Math.round(canvas.width * (pagePaper.hPt / pagePaper.wPt)));
 
-            const pageW = Math.max(200, captureW * 0.75);
-            const pageH = Math.max(200, captureH * 0.75);
-            const page = pdfDoc.addPage([pageW, pageH]);
-            page.drawImage(pdfImg, { x: 0, y: 0, width: pageW, height: pageH });
+            if (canvas.height <= sliceMaxPxH * 1.08) {
+              // Pas 1 lembar kertas -> tetap gunakan ukuran kertas standar tanpa distorsi
+              await embedSlice(canvas, pagePaper.wPt, pagePaper.hPt, i + 1);
+            } else {
+              // Halaman terlalu tinggi (mis. 1408pt) -> pecah otomatis per tinggi kertas di celah putih
+              const mainCtx = canvas.getContext('2d', { willReadFrequently: true });
+              let offsetY = 0;
+              while (offsetY < canvas.height) {
+                const remain = canvas.height - offsetY;
+                let cutY = canvas.height;
+                if (remain > sliceMaxPxH * 1.04) {
+                  const ideal = offsetY + sliceMaxPxH;
+                  cutY = findCleanBreakY(mainCtx, canvas.width, ideal, Math.round(sliceMaxPxH * 0.12));
+                  if (cutY <= offsetY + 40) cutY = Math.min(canvas.height, ideal);
+                }
+                const segH = cutY - offsetY;
+                const sliceCanvas = document.createElement('canvas');
+                sliceCanvas.width = canvas.width;
+                sliceCanvas.height = sliceMaxPxH;
+                const sCtx = sliceCanvas.getContext('2d');
+                sCtx.fillStyle = '#ffffff';
+                sCtx.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
+                sCtx.drawImage(canvas, 0, offsetY, canvas.width, segH, 0, 0, canvas.width, segH);
 
-            const thumb = document.createElement('img');
-            thumb.src = canvas.toDataURL('image/jpeg', 0.8);
-            thumb.alt = `Halaman ${i + 1}`;
-            thumb.style.cssText =
-              'width:100%;display:block;margin-bottom:10px;border:1px solid #cbd5e1;border-radius:4px;background:#fff;';
-            previewFrag.appendChild(thumb);
+                if (offsetY === 0 || segH > sliceMaxPxH * 0.12 || !isCanvasMostlyBlank(sCtx, sliceCanvas.width, segH)) {
+                  await embedSlice(sliceCanvas, pagePaper.wPt, pagePaper.hPt, i + 1);
+                }
+                sliceCanvas.width = 0;
+                sliceCanvas.height = 0;
+                offsetY = cutY;
+              }
+            }
+
+            // Bebaskan buffer RAM kanvas di HP & beri napas event loop
+            canvas.width = 0;
+            canvas.height = 0;
+            await new Promise(r => setTimeout(r, 0));
+          }
+
+          if (totalOutPages > previewCount) {
+            const note = document.createElement('p');
+            note.style.cssText = 'text-align:center;font-size:0.8rem;color:#64748b;margin:0.5rem 0 0;';
+            note.textContent = `+ ${totalOutPages - previewCount} halaman lainnya tersedia di file PDF unduhan.`;
+            previewFrag.appendChild(note);
           }
 
           setP(95, 'Menyusun file PDF akhir...');
@@ -2186,11 +2507,12 @@
 
           docxPreview.appendChild(previewFrag);
           docxPreview.classList.remove('hidden');
+          const paperLabel = paper.sizeCss.split(' ')[0].toUpperCase();
           showDocxResult(
             pdfBlob,
             docxFile.size,
             `${baseName}.pdf`,
-            `${pageEls.length} halaman (Layout Asli)`
+            `${totalOutPages} halaman (${paperLabel})`
           );
           const notes = [];
           if (activePrintKopStats && activePrintKopStats.adjusted > 0) {
@@ -2199,8 +2521,11 @@
           if (activePrintFmtStats && (activePrintFmtStats.tablesMatched > 0 || activePrintFmtStats.bodyParasMatched > 0)) {
             notes.push(`${activePrintFmtStats.tablesMatched} tabel`);
           }
+          if (activePrintFmtStats && activePrintFmtStats.tablesConstrained > 0) {
+            notes.push(`${activePrintFmtStats.tablesConstrained} lebar tabel`);
+          }
           const fixNote = notes.length ? ` (dirapikan: ${notes.join(', ')})` : '';
-          docxBanner.innerHTML = `&#10004; ${pageEls.length} halaman Word berhasil dikonversi ke PDF${fixNote}. Untuk teks yang bisa diseleksi, klik <strong>Cetak / Simpan PDF (Vektor)</strong> di bawah.`;
+          docxBanner.innerHTML = `&#10004; ${totalOutPages} halaman Word berhasil dikonversi ke PDF${fixNote}. Untuk teks yang bisa diseleksi, klik <strong>Cetak / Simpan PDF (Vektor)</strong> di bawah.`;
         } else {
           if (!window.mammoth) throw new Error('Library Mammoth belum termuat.');
           setP(40, 'Mengekstrak teks dokumen...');
