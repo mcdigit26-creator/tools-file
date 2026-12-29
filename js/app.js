@@ -145,16 +145,22 @@ window.FileTools = window.FileTools || {};
   const exitBackdrop = document.getElementById('exit-modal-backdrop');
   const exitCancelBtn = document.getElementById('exit-cancel-btn');
   const exitConfirmBtn = document.getElementById('exit-confirm-btn');
+  const appClosedScreen = document.getElementById('app-closed-screen');
+  const reenterAppBtn = document.getElementById('reenter-app-btn');
   const infoModal = document.getElementById('info-modal');
   const tabBtns = Array.from(document.querySelectorAll('.tab-btn'));
 
-  if (!exitModal) return;
+  if (!exitModal) {
+    console.warn('[Convertools] Elemen #exit-modal tidak ditemukan di index.html.');
+    return;
+  }
 
   const activeInit = document.querySelector('.tab-btn.active');
   const tabHistory = [activeInit?.dataset.tab || 'image'];
 
   let isNavigatingBack = false;
   let allowExit = false;
+  let isAppClosed = false;
 
   function openExitModal() {
     exitModal.classList.remove('hidden');
@@ -163,17 +169,48 @@ window.FileTools = window.FileTools || {};
 
   function closeExitModal() {
     exitModal.classList.add('hidden');
+    if (!isAppClosed) {
+      document.body.style.overflow = '';
+    }
+  }
+
+  function openClosedScreen() {
+    isAppClosed = true;
+    exitModal.classList.add('hidden');
+    if (infoModal) infoModal.classList.add('hidden');
+    if (appClosedScreen) {
+      document.body.classList.add('app-closed');
+      appClosedScreen.classList.remove('hidden');
+      document.body.style.overflow = 'hidden';
+      window.scrollTo({ top: 0 });
+    } else {
+      console.warn('[Convertools] Elemen #app-closed-screen tidak ditemukan di index.html.');
+      document.body.style.overflow = '';
+      if (window.FT && typeof window.FT.toast === 'function') {
+        window.FT.toast('Silakan tutup tab atau geser keluar untuk menutup aplikasi.');
+      }
+    }
+  }
+
+  function reopenApp() {
+    isAppClosed = false;
+    allowExit = false;
+    if (appClosedScreen) appClosedScreen.classList.add('hidden');
+    document.body.classList.remove('app-closed');
     document.body.style.overflow = '';
+    if (!window.history.state || !window.history.state.ctGuard) {
+      pushGuardState('root');
+    }
   }
 
   function pushGuardState(kind = 'root') {
-    if (allowExit) return;
+    if (allowExit || isAppClosed) return;
     window.history.pushState({ ctGuard: true, ctKind: kind }, '', window.location.href);
   }
 
-  // Pasang guard HANYA di dalam interaksi nyata pengguna agar Chrome Android tidak melewatinya
+  // Pasang guard hanya pada interaksi nyata pengguna agar Chrome Android tidak melewatinya
   function armRootGuardOnGesture(e) {
-    if (allowExit) return;
+    if (allowExit || isAppClosed) return;
     if (e && e.isTrusted === false) return;
     if (!exitModal.classList.contains('hidden')) return;
     if (!window.history.state || !window.history.state.ctGuard) {
@@ -191,7 +228,7 @@ window.FileTools = window.FileTools || {};
       const tab = btn.dataset.tab;
       btn.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
 
-      if (isNavigatingBack || !tab || !e.isTrusted) return;
+      if (isNavigatingBack || isAppClosed || !tab || !e.isTrusted) return;
       if (tabHistory[tabHistory.length - 1] !== tab) {
         tabHistory.push(tab);
         if (tabHistory.length > 15) tabHistory.shift();
@@ -204,6 +241,13 @@ window.FileTools = window.FileTools || {};
   window.addEventListener('popstate', () => {
     if (allowExit) return;
 
+    // Jika sedang di layar tertutup, Back berikutnya mencoba benar-benar keluar
+    if (isAppClosed) {
+      allowExit = true;
+      window.history.back();
+      return;
+    }
+
     // 1. Jika modal Info sedang terbuka, tutup modal Info saja
     if (infoModal && !infoModal.classList.contains('hidden')) {
       infoModal.classList.add('hidden');
@@ -211,7 +255,7 @@ window.FileTools = window.FileTools || {};
       return;
     }
 
-    // 2. Jika dialog keluar sudah terbuka dan Back ditekan lagi -> izinkan keluar (double-back)
+    // 2. Jika dialog keluar sudah terbuka dan Back ditekan lagi -> tutup dialog dulu
     if (!exitModal.classList.contains('hidden')) {
       closeExitModal();
       return;
@@ -246,16 +290,16 @@ window.FileTools = window.FileTools || {};
   if (exitBackdrop) exitBackdrop.addEventListener('click', stayInApp);
 
   if (exitConfirmBtn) {
-    exitConfirmBtn.addEventListener('click', () => {
-      allowExit = true;
-      closeExitModal();
-      window.history.back();
-      setTimeout(() => {
-        window.close();
-        if (window.FT && typeof window.FT.toast === 'function') {
-          window.FT.toast('Silakan tutup tab atau geser keluar untuk menutup aplikasi.');
-        }
-      }, 300);
+    exitConfirmBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      openClosedScreen();
+    });
+  }
+
+  if (reenterAppBtn) {
+    reenterAppBtn.addEventListener('click', (e) => {
+      e.preventDefault();
+      reopenApp();
     });
   }
 
