@@ -1,5 +1,5 @@
 {
-  "name": "Convertools — Konversi & Kompresi Lokal",
+  "name": "Convertools",
   "short_name": "Convertools",
   "description": "Kompresi dan konversi Gambar, PDF, Word (DOCX), dan PowerPoint (PPTX) 100% offline di browser.",
   "start_url": "./index.html",
