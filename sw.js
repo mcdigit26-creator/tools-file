@@ -1,4 +1,4 @@
-const CACHE_NAME = 'convertools-v37';
+const CACHE_NAME = 'convertools-v38';
 const LOCAL_ASSETS = [
   './',
   './index.html',
