@@ -697,6 +697,77 @@
     return removed;
   }
 
+  // Gabungkan <section.docx> yang hanya berisi judul bab/heading pendek tanpa isi ke halaman berikutnya
+  function joinOrphanHeadingSections(iframeDoc, iframeWin) {
+    const sections = Array.from(iframeDoc.querySelectorAll('section.docx'));
+    if (sections.length < 2) return 0;
+    let merged = 0;
+
+    for (let i = 0; i < sections.length - 1; i++) {
+      const cur = sections[i];
+      const next = sections[i + 1];
+      if (!cur.parentNode || !next.parentNode || cur.parentNode !== next.parentNode) continue;
+
+      const curArt = cur.querySelector('article') || cur;
+      const nextArt = next.querySelector('article') || next;
+      const curBlocks = Array.from(curArt.children).filter(el => {
+        const t = (el.textContent || '').replace(/\u00a0/g, ' ').trim();
+        return t.length > 0 || !!el.querySelector('img, svg, table, canvas');
+      });
+      if (!curBlocks.length || curBlocks.length > 2) continue;
+
+      const totalLen = curBlocks.reduce((s, el) => s + (el.textContent || '').replace(/\u00a0/g, ' ').trim().length, 0);
+      const hasMediaOrTable = curBlocks.some(el => !!el.querySelector('img, svg, table, canvas'));
+      if (hasMediaOrTable || totalLen === 0 || totalLen > 65) continue;
+
+      const joinedText = curBlocks.map(el => (el.textContent || '').trim()).join(' ');
+      const looksLikeHeading =
+        /^(BAB\s+[0-9IVXLC]+|DAFTAR\s+(ISI|TABEL|GAMBAR|LAMPIRAN|PUSTAKA)|KATA\s+PENGANTAR|ABSTRAK|ABSTRACT|PENUTUP|KESIMPULAN)/i.test(joinedText) ||
+        curBlocks.every(el => /^H[1-6]$/i.test(el.tagName) || /heading/i.test(el.className || ''));
+
+      if (!looksLikeHeading) continue;
+
+      // Pindahkan blok judul yatim ke bagian paling atas <article> halaman berikutnya
+      const frag = iframeDoc.createDocumentFragment();
+      curBlocks.forEach(el => {
+        el.style.setProperty('break-after', 'avoid', 'important');
+        el.style.setProperty('page-break-after', 'avoid', 'important');
+        el.style.setProperty('margin-bottom', '6px', 'important');
+        frag.appendChild(el);
+      });
+      nextArt.insertBefore(frag, nextArt.firstChild);
+      cur.remove();
+      merged++;
+    }
+    return merged;
+  }
+
+  // Rapikan paragraf Kata Pengantar / isi agar baris tanda tangan & indentasi tidak berantakan
+  function normalizeProseParagraphs(iframeDoc, iframeWin, pageEls) {
+    let fixed = 0;
+    pageEls.forEach(sec => {
+      sec.querySelectorAll('p').forEach(p => {
+        if (p.closest('header') || p.closest('footer') || p.closest('table')) return;
+        const txt = (p.textContent || '').replace(/\u00a0/g, ' ').trim();
+        if (!txt) return;
+
+        // Cegah baris penutup surat / tanda tangan terpecah aneh dengan justify
+        const isSignLine = /^(Depok\/Jakarta|Penulis|Yang menyatakan|Mengetahui|Pembimbing|Penguji|Tanggal\s*:|Nama\s*:|NPM\s*:)/i.test(txt);
+        if (isSignLine) {
+          const cs = iframeWin.getComputedStyle(p);
+          if (cs.textAlign === 'justify') {
+            p.style.setProperty('text-align', 'left', 'important');
+            fixed++;
+          }
+        }
+        // Cegah paragraf ber-bullet/numbering (1) / (2) / - terpotong di tengah baris
+        p.style.setProperty('orphans', '2');
+        p.style.setProperty('widows', '2');
+      });
+    });
+    return fixed;
+  }
+
   function formatRomanNum(num, lower) {
     const n = Math.max(1, Math.floor(num));
     const pairs = [
@@ -867,6 +938,14 @@
           border: none !important;
           break-after: page;
           page-break-after: always;
+        }
+        section.docx h1, section.docx h2, section.docx h3, section.docx h4 {
+          break-after: avoid;
+          page-break-after: avoid;
+        }
+        section.docx p {
+          orphans: 2;
+          widows: 2;
         }
         section.docx:last-of-type {
           break-after: auto !important;
@@ -2895,6 +2974,29 @@
         }
       }
 
+      // 2D. Tandai paragraf judul bab/heading agar docx-preview & CSS cetak menjaga tetap menyatu dengan paragraf/subbab di bawahnya
+      const isHeadingStyle = (sid) => /^(heading[1-4]|title|subtitle)$/i.test(String(sid || '').trim());
+      Array.from(body.children).forEach(ch => {
+        if (ch.nodeType !== 1 || ch.localName !== 'p') return;
+        const pPr = getXmlChild(ch, 'pPr');
+        const pStyleEl = getXmlChild(pPr, 'pStyle');
+        const sid = pStyleEl ? getWAttr(pStyleEl, 'val', W_NS) : null;
+        const txt = extractParaTextFromXml(ch);
+        const isBabTitle = /^BAB\s+[0-9IVXLC]+$/i.test(txt) || isHeadingStyle(sid);
+        if (isBabTitle && txt.length > 0 && txt.length <= 120) {
+          let targetPPr = pPr;
+          if (!targetPPr) {
+            targetPPr = doc.createElementNS(W_NS, 'w:pPr');
+            ch.insertBefore(targetPPr, ch.firstChild);
+          }
+          if (!getXmlChild(targetPPr, 'keepNext')) {
+            const kn = doc.createElementNS(W_NS, 'w:keepNext');
+            targetPPr.appendChild(kn);
+            modified = true;
+          }
+        }
+      });
+
       // 3. Normalisasi pemisah halaman & section break (nextPage) pada anak <w:p> langsung di dalam <w:body>
       const origChildren = Array.from(body.childNodes);
       const outNodes = [];
@@ -2904,7 +3006,7 @@
         if (!sectPrNode) return;
         const stypeEl = getXmlChild(sectPrNode, 'type');
         const stype = stypeEl ? (getWAttr(stypeEl, 'val', W_NS) || '').toLowerCase() : 'nextpage';
-        if (stype !== 'continuous') {
+        if (stype !== 'continuous' && !sawBreak) {
           outNodes.push(makeXmlPageBreakPara(doc, W_NS));
           stats.sectBreaks++;
           modified = true;
@@ -3638,6 +3740,8 @@ ${fontLinksHtml}
       }
 
       const emptySecsRemoved = pruneEmptySections(iframeDoc);
+      const orphanMerged = joinOrphanHeadingSections(iframeDoc, iframeWin);
+      const emptySecsAfterJoin = pruneEmptySections(iframeDoc);
       let pageEls = Array.from(iframeDoc.querySelectorAll('section.docx'));
       if (!pageEls.length) {
         pageEls = [mount];
@@ -3718,17 +3822,22 @@ ${fontLinksHtml}
       const imagesConstrained = constrainOverflowingImages(iframeDoc, iframeWin, pageEls);
       const imgPosStats = applyDocxImagePositionsFromXml(iframeDoc, iframeWin, pageEls, fmtModel.drawings);
       const prunedEmpty = pruneTrailingEmptyBlocks(pageEls);
+      const proseFixed = normalizeProseParagraphs(iframeDoc, iframeWin, pageEls);
       const refreshedPageNums = refreshStaticPageNumbers(pageEls);
       fmtStats.tablesConstrained = tablesConstrained;
       fmtStats.imagesConstrained = imagesConstrained;
       fmtStats.imgPosAdjusted = imgPosStats.adjusted;
       fmtStats.prunedEmpty = prunedEmpty;
+      fmtStats.orphanMerged = orphanMerged;
+      fmtStats.proseFixed = proseFixed;
       fmtStats.refreshedPageNums = refreshedPageNums;
       console.info(
-        '[Convertools7 DOCX v10.1] Halaman:', pageEls.length,
+        '[Convertools7 DOCX v10.2] Halaman:', pageEls.length,
         '| Offline:', !isOnline,
         '| Fallback render:', usedFallbackRender,
-        '| Empty sec:', emptySecsRemoved,
+        '| Empty sec:', emptySecsRemoved + emptySecsAfterJoin,
+        '| Orphan merged:', orphanMerged,
+        '| Prose fixed:', proseFixed,
         '| Break XML:', preBreakRes.stats,
         '| Split DOM:', domSplits,
         '| Format & alignment:', fmtStats,
