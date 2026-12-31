@@ -505,7 +505,8 @@
 
   const isMobileDevice = () =>
     /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent || '') ||
-    (window.matchMedia && window.matchMedia('(max-width: 768px)').matches);
+    (window.matchMedia && window.matchMedia('(max-width: 768px)').matches) ||
+    ((navigator.maxTouchPoints || 0) > 0 && window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
 
   function getMedian(values) {
     const valid = values.filter(v => Number.isFinite(v) && v > 0).sort((a, b) => a - b);
@@ -3724,7 +3725,7 @@ ${fontLinksHtml}
       fmtStats.prunedEmpty = prunedEmpty;
       fmtStats.refreshedPageNums = refreshedPageNums;
       console.info(
-        '[Convertools DOCX v10] Halaman:', pageEls.length,
+        '[Convertools7 DOCX v10.1] Halaman:', pageEls.length,
         '| Offline:', !isOnline,
         '| Fallback render:', usedFallbackRender,
         '| Empty sec:', emptySecsRemoved,
@@ -3752,9 +3753,137 @@ ${fontLinksHtml}
     }
   }
 
+  function cleanupHostPrintArtifacts() {
+    document.querySelectorAll('[data-ct-print-temp="1"]').forEach(el => el.remove());
+    const oldRoot = document.getElementById('ct-host-print-root');
+    if (oldRoot) oldRoot.remove();
+  }
+
+  // Cetak vektor via jendela utama (window.print) agar 100% bekerja di Chrome Android, iOS Safari, & PWA HP
+  // (Browser HP umumnya memblokir/mengabaikan iframe.contentWindow.print() pada iframe tersembunyi/sandbox)
+  function printViaHostWindow(iframe, baseName) {
+    const iframeDoc = iframe && iframe.contentDocument;
+    if (!iframeDoc || !iframeDoc.body) {
+      FT.toast('Pratinjau vektor belum siap. Coba proses ulang dokumen.');
+      return;
+    }
+
+    cleanupHostPrintArtifacts();
+
+    const prevTitle = document.title;
+    let restored = false;
+    let focusTimer = null;
+    let safetyTimer = null;
+    const cleanup = () => {
+      if (restored) return;
+      restored = true;
+      if (focusTimer) clearTimeout(focusTimer);
+      if (safetyTimer) clearTimeout(safetyTimer);
+      document.title = prevTitle;
+      window.removeEventListener('focus', onFocusRestore);
+      window.removeEventListener('afterprint', cleanup);
+      cleanupHostPrintArtifacts();
+    };
+    const onFocusRestore = () => {
+      if (focusTimer) clearTimeout(focusTimer);
+      focusTimer = setTimeout(cleanup, 1500);
+    };
+
+    try {
+      // 1. Salin Google Fonts link dari iframe jika ada
+      iframeDoc.querySelectorAll('link[rel="stylesheet"]').forEach(lk => {
+        const href = lk.getAttribute('href');
+        if (!href) return;
+        const copyLk = document.createElement('link');
+        copyLk.rel = 'stylesheet';
+        copyLk.href = href;
+        copyLk.setAttribute('data-ct-print-temp', '1');
+        document.head.appendChild(copyLk);
+      });
+
+      // 2. Aturan dasar cetak host (media="print" -> 0% memengaruhi tampilan layar aplikasi!)
+      const masterStyle = document.createElement('style');
+      masterStyle.id = 'ct-host-print-master';
+      masterStyle.media = 'print';
+      masterStyle.setAttribute('data-ct-print-temp', '1');
+      masterStyle.textContent = `
+        html, body {
+          margin: 0 !important;
+          padding: 0 !important;
+          background: #ffffff !important;
+          color: #000000 !important;
+          overflow: visible !important;
+          height: auto !important;
+          min-height: 0 !important;
+          -webkit-print-color-adjust: exact !important;
+          print-color-adjust: exact !important;
+        }
+        body > *:not(#ct-host-print-root) {
+          display: none !important;
+        }
+        #ct-host-print-root {
+          display: block !important;
+          position: static !important;
+          margin: 0 !important;
+          padding: 0 !important;
+          background: #ffffff !important;
+          color: #000000 !important;
+          width: auto !important;
+        }
+        #ct-host-print-root img {
+          max-width: none;
+        }
+      `;
+      document.head.appendChild(masterStyle);
+
+      // 3. Salin seluruh <style> dari iframe (docx-style-host, docx-print-rules, pptx styles) dengan media="print"
+      iframeDoc.querySelectorAll('style').forEach(st => {
+        if (!st.textContent) return;
+        const copySt = document.createElement('style');
+        copySt.media = 'print';
+        copySt.setAttribute('data-ct-print-temp', '1');
+        copySt.textContent = st.textContent;
+        document.head.appendChild(copySt);
+      });
+
+      // 4. Kloning konten halaman hasil render ke wadah cetak sementara (tersembunyi di layar, tampil saat print)
+      const printRoot = document.createElement('div');
+      printRoot.id = 'ct-host-print-root';
+      printRoot.setAttribute('aria-hidden', 'true');
+      printRoot.style.cssText = 'display:none;';
+
+      const sourceNode =
+        iframeDoc.getElementById('docx-mount') ||
+        iframeDoc.getElementById('pptx-doc') ||
+        iframeDoc.body;
+      const cloned = sourceNode.cloneNode(true);
+      cloned.querySelectorAll('script').forEach(s => s.remove());
+      printRoot.appendChild(cloned);
+      document.body.appendChild(printRoot);
+
+      document.title = baseName || 'dokumen';
+      window.addEventListener('afterprint', cleanup, { once: true });
+      window.addEventListener('focus', onFocusRestore, { once: true });
+      safetyTimer = setTimeout(cleanup, 45000);
+
+      // Panggil window.print() secara sinkron agar tetap membawa token gestur sentuhan di HP
+      window.print();
+    } catch (err) {
+      cleanup();
+      console.error(err);
+      FT.toast('Browser HP menolak dialog cetak otomatis. Coba ketuk tombol Cetak sekali lagi.');
+    }
+  }
+
   function triggerIframePrint(iframe, baseName) {
     if (!iframe || !iframe.contentWindow) {
       FT.toast('Pratinjau vektor belum siap. Coba proses ulang dokumen.');
+      return;
+    }
+
+    // Di HP / tablet / PWA mobile, selalu gunakan cetak jendela utama agar tombol tidak macet
+    if (isMobileDevice()) {
+      printViaHostWindow(iframe, baseName);
       return;
     }
 
@@ -3782,15 +3911,14 @@ ${fontLinksHtml}
       iframe.contentWindow.addEventListener('afterprint', restoreTitle, { once: true });
       window.addEventListener('afterprint', restoreTitle, { once: true });
       window.addEventListener('focus', onFocusRestore, { once: true });
-      // Beri waktu cukup lama agar dialog Save as PDF di HP tetap memakai nama file asli
       setTimeout(restoreTitle, 30000);
 
       iframe.contentWindow.focus();
       iframe.contentWindow.print();
     } catch (err) {
       restoreTitle();
-      console.error(err);
-      FT.toast('Browser menolak dialog cetak otomatis. Coba klik tombol Cetak sekali lagi.');
+      console.warn('[Convertools7] Fallback cetak vektor ke jendela utama:', err);
+      printViaHostWindow(iframe, baseName);
     }
   }
   
