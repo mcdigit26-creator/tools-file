@@ -1966,3 +1966,60 @@ body.app-closed .privacy-footer {
     padding: 0.7rem 0.85rem;
   }
 }
+
+/* LOGO DI MODAL INFO APLIKASI */
+.info-brand-wrap {
+  display: flex;
+  align-items: center;
+  gap: 0.85rem;
+  min-width: 0;
+}
+
+.info-brand-logo {
+  width: 48px;
+  height: 48px;
+  border-radius: 13px;
+  overflow: hidden;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  box-shadow: 0 4px 12px rgba(15, 23, 42, 0.1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.info-brand-logo img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.info-brand-fallback {
+  width: 100%;
+  height: 100%;
+  align-items: center;
+  justify-content: center;
+  color: var(--primary);
+}
+
+.info-brand-meta {
+  min-width: 0;
+}
+
+.info-brand-meta .exit-modal-title {
+  margin-bottom: 0.2rem;
+  line-height: 1.25;
+}
+
+@media (max-width: 580px) {
+  .info-brand-wrap {
+    gap: 0.7rem;
+  }
+  .info-brand-logo {
+    width: 42px;
+    height: 42px;
+    border-radius: 11px;
+  }
+}
