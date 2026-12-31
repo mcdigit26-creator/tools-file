@@ -2,13 +2,63 @@
 (function () {
   const FT = window.FileTools;
 
+  // Helper keamanan: Muat arsip ZIP (.docx/.pptx) dengan batas ukuran & jumlah entri (anti zip-bomb)
+  const MAX_OFFICE_FILE_BYTES = 50 * 1024 * 1024;          // 50 MB
+  const MAX_OFFICE_ENTRIES = 2000;                          // maks. 2.000 entri
+  const MAX_OFFICE_UNCOMPRESSED_BYTES = 200 * 1024 * 1024;  // 200 MB
+
+  async function safeLoadZip(fileOrBuffer, opts = {}) {
+    if (!window.JSZip) throw new Error('JSZip belum termuat.');
+    const maxFileBytes = opts.maxFileBytes || MAX_OFFICE_FILE_BYTES;
+    const maxEntries = opts.maxEntries || MAX_OFFICE_ENTRIES;
+    const maxUncompressedBytes = opts.maxUncompressedBytes || MAX_OFFICE_UNCOMPRESSED_BYTES;
+
+    let buf;
+    if (fileOrBuffer instanceof ArrayBuffer) {
+      buf = fileOrBuffer;
+    } else if (ArrayBuffer.isView(fileOrBuffer)) {
+      buf = fileOrBuffer;
+    } else {
+      if (fileOrBuffer.size > maxFileBytes) {
+        throw new Error(`Ukuran file melebihi batas aman (${FT.formatBytes(maxFileBytes)}).`);
+      }
+      buf = await fileOrBuffer.arrayBuffer();
+    }
+
+    if (buf.byteLength > maxFileBytes) {
+      throw new Error(`Ukuran data melebihi batas aman (${FT.formatBytes(maxFileBytes)}).`);
+    }
+
+    const zip = await window.JSZip.loadAsync(buf);
+    const names = Object.keys(zip.files);
+    if (names.length > maxEntries) {
+      throw new Error('Isi arsip terlalu banyak dan berisiko membebani memori browser.');
+    }
+
+    let declaredTotal = 0;
+    for (const name of names) {
+      const entry = zip.files[name];
+      if (!entry.dir && entry._data && typeof entry._data.uncompressedSize === 'number') {
+        declaredTotal += Math.max(0, entry._data.uncompressedSize);
+        if (declaredTotal > maxUncompressedBytes) {
+          throw new Error('Total isi arsip terlalu besar (berisiko kehabisan memori).');
+        }
+      }
+    }
+    return zip;
+  }
+
   // Helper: Kompres semua gambar di dalam arsip Office (word/media/ atau ppt/media/)
   async function compressOfficeMedia(file, mediaPrefix, quality, maxWidth, onProgress) {
     if (!window.JSZip) throw new Error('JSZip belum termuat.');
     onProgress(10, 'Membuka struktur dokumen...');
-    const zip = await window.JSZip.loadAsync(await file.arrayBuffer());
+    const zip = await safeLoadZip(file);
     const mediaFiles = Object.keys(zip.files).filter(name =>
-      name.startsWith(mediaPrefix) && /\.(jpe?g|png|webp)$/i.test(name) && !zip.files[name].dir
+      name.startsWith(mediaPrefix) &&
+      !name.includes('..') &&
+      !name.includes('\\') &&
+      /\.(jpe?g|png|webp)$/i.test(name) &&
+      !zip.files[name].dir
     );
 
     let compressedCount = 0;
@@ -83,7 +133,7 @@
     const serializer = new XMLSerializer();
 
     onProgress(10, `Membaca dokumen dasar (1/${fileList.length})...`);
-    const baseZip = await window.JSZip.loadAsync(await fileList[0].arrayBuffer());
+    const baseZip = await safeLoadZip(fileList[0]);
     const baseDocEntry = baseZip.file('word/document.xml');
     if (!baseDocEntry) throw new Error(`File "${fileList[0].name}" bukan file .docx yang valid.`);
 
@@ -138,7 +188,7 @@
         `Menggabungkan dokumen ${k + 1} dari ${fileList.length}...`
       );
 
-      const srcZip = await window.JSZip.loadAsync(await fileList[k].arrayBuffer());
+      const srcZip = await safeLoadZip(fileList[k]);
       const srcDocEntry = srcZip.file('word/document.xml');
       if (!srcDocEntry) throw new Error(`File "${fileList[k].name}" bukan file .docx yang valid.`);
 
@@ -160,6 +210,7 @@
           const targetMode = rel.getAttribute('TargetMode') || '';
 
           if (targetMode === 'External') {
+            if (!/^(https?:|mailto:|#)/i.test(target.trim())) continue;
             const newId = `rIdMrg${k}_${nextRelCounter++}`;
             const newRel = baseRelsDoc.createElementNS(RELS_NS, 'Relationship');
             newRel.setAttribute('Id', newId);
@@ -170,9 +221,11 @@
             rIdMap[oldId] = newId;
           } else if (/\/image$/i.test(type)) {
             const cleanTarget = target.replace(/^\/?word\//i, '').replace(/^\//, '');
+            if (!cleanTarget || cleanTarget.includes('..') || cleanTarget.includes('\\')) continue;
             const mediaEntry = srcZip.file(`word/${cleanTarget}`);
             if (mediaEntry) {
-              const origName = cleanTarget.split('/').pop();
+              const rawName = cleanTarget.split('/').pop() || 'image';
+              const origName = rawName.replace(/[^a-zA-Z0-9._-]/g, '_');
               const ext = (origName.split('.').pop() || '').toLowerCase();
               const newMediaName = `merge_${k}_${nextRelCounter}_${origName}`;
               const mediaBytes = await mediaEntry.async('uint8array');
@@ -849,7 +902,7 @@
     if (!window.JSZip) return model;
 
     try {
-      const zip = await window.JSZip.loadAsync(arrayBuffer.slice(0));
+      const zip = await safeLoadZip(arrayBuffer.slice(0));
       const parser = new DOMParser();
       const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
       const twipToPx = (val) => {
@@ -1862,9 +1915,584 @@
     return stats;
   }
 
+  function nodeHasVisibleXmlContent(node) {
+    if (!node || node.nodeType !== 1) return false;
+    const ln = node.localName;
+    if (ln === 'tbl' || ln === 'drawing' || ln === 'pict' || ln === 'object' || ln === 'sym' ||
+        ln === 'footnoteReference' || ln === 'endnoteReference') {
+      return true;
+    }
+    if (ln === 't') return (node.textContent || '').trim().length > 0;
+    const all = node.getElementsByTagName('*');
+    for (let i = 0; i < all.length; i++) {
+      const cLn = all[i].localName;
+      if (cLn === 'drawing' || cLn === 'pict' || cLn === 'object' || cLn === 'sym' ||
+          cLn === 'footnoteReference' || cLn === 'endnoteReference' || cLn === 'tbl') {
+        return true;
+      }
+      if (cLn === 't' && (all[i].textContent || '').trim().length > 0) return true;
+    }
+    return false;
+  }
+
+  function isXmlPageBreakNode(node, W_NS) {
+    if (!node || node.nodeType !== 1) return false;
+    if (node.localName === 'lastRenderedPageBreak') return true;
+    if (node.localName === 'br') {
+      const t = (getWAttr(node, 'type', W_NS) || '').toLowerCase();
+      return t === 'page';
+    }
+    return false;
+  }
+
+  function makeXmlPageBreakPara(doc, W_NS) {
+    const p = doc.createElementNS(W_NS, 'w:p');
+    const pPr = doc.createElementNS(W_NS, 'w:pPr');
+    const sp = doc.createElementNS(W_NS, 'w:spacing');
+    sp.setAttributeNS(W_NS, 'w:before', '0');
+    sp.setAttributeNS(W_NS, 'w:after', '0');
+    sp.setAttributeNS(W_NS, 'w:line', '20');
+    sp.setAttributeNS(W_NS, 'w:lineRule', 'exact');
+    pPr.appendChild(sp);
+    const rPrP = doc.createElementNS(W_NS, 'w:rPr');
+    const sz = doc.createElementNS(W_NS, 'w:sz');
+    sz.setAttributeNS(W_NS, 'w:val', '2');
+    const szCs = doc.createElementNS(W_NS, 'w:szCs');
+    szCs.setAttributeNS(W_NS, 'w:val', '2');
+    rPrP.appendChild(sz);
+    rPrP.appendChild(szCs);
+    pPr.appendChild(rPrP);
+    p.appendChild(pPr);
+
+    const r = doc.createElementNS(W_NS, 'w:r');
+    const br = doc.createElementNS(W_NS, 'w:br');
+    br.setAttributeNS(W_NS, 'w:type', 'page');
+    r.appendChild(br);
+    p.appendChild(r);
+    return p;
+  }
+
+  function stripPageBreakBeforeAndSectPr(pPr, doc, W_NS, overrideToFalse, zeroFirstLine) {
+    if (!pPr) {
+      if (!overrideToFalse && !zeroFirstLine) return null;
+      const newPPr = doc.createElementNS(W_NS, 'w:pPr');
+      if (overrideToFalse) {
+        const pbb = doc.createElementNS(W_NS, 'w:pageBreakBefore');
+        pbb.setAttributeNS(W_NS, 'w:val', '0');
+        newPPr.appendChild(pbb);
+      }
+      if (zeroFirstLine) {
+        const ind = doc.createElementNS(W_NS, 'w:ind');
+        ind.setAttributeNS(W_NS, 'w:firstLine', '0');
+        newPPr.appendChild(ind);
+      }
+      return newPPr;
+    }
+    const clone = pPr.cloneNode(true);
+    Array.from(clone.children).forEach(ch => {
+      if (ch.localName === 'sectPr' || ch.localName === 'pageBreakBefore') {
+        clone.removeChild(ch);
+      }
+    });
+    if (overrideToFalse) {
+      const pbb = doc.createElementNS(W_NS, 'w:pageBreakBefore');
+      pbb.setAttributeNS(W_NS, 'w:val', '0');
+      clone.appendChild(pbb);
+    }
+    if (zeroFirstLine) {
+      const ind = getXmlChild(clone, 'ind');
+      if (ind) {
+        ind.setAttributeNS(W_NS, 'w:firstLine', '0');
+      } else {
+        const newInd = doc.createElementNS(W_NS, 'w:ind');
+        newInd.setAttributeNS(W_NS, 'w:firstLine', '0');
+        clone.appendChild(newInd);
+      }
+    }
+    return clone;
+  }
+
+  // Pra-proses XML .docx (di salinan memori) agar pageBreakBefore, br[page] di dalam run/gambar/sdt,
+  // dan lastRenderedPageBreak selalu diubah menjadi pemisah halaman tingkat body yang dikenali docx-preview
+  async function normalizeDocxPageBreaksInBuffer(arrayBuffer) {
+    const stats = { pageBreakBefore: 0, splitBr: 0, lastRendered: 0, unwrappedSdt: 0 };
+    if (!window.JSZip) return { buffer: arrayBuffer, stats };
+
+    try {
+      const zip = await safeLoadZip(arrayBuffer.slice(0));
+      const parser = new DOMParser();
+      const serializer = new XMLSerializer();
+      const W_NS = 'http://schemas.openxmlformats.org/wordprocessingml/2006/main';
+
+      // 1. Peta style paragraf yang mewarisi w:pageBreakBefore dari word/styles.xml
+      const stylePbbMap = new Map();
+      const styleBasedOn = new Map();
+      let defaultParaStyleId = null;
+      const stylesEntry = zip.file('word/styles.xml');
+      if (stylesEntry) {
+        const stDoc = parser.parseFromString(await stylesEntry.async('text'), 'application/xml');
+        if (!stDoc.getElementsByTagName('parsererror').length) {
+          getXmlChildren(stDoc.documentElement, 'style').forEach(st => {
+            if ((getWAttr(st, 'type', W_NS) || '').toLowerCase() !== 'paragraph') return;
+            const id = getWAttr(st, 'styleId', W_NS);
+            if (!id) return;
+            if (parseBoolAttr(getWAttr(st, 'default', W_NS)) === true) defaultParaStyleId = id;
+            const bo = getXmlChild(st, 'basedOn');
+            if (bo) styleBasedOn.set(id, getWAttr(bo, 'val', W_NS));
+            const pPr = getXmlChild(st, 'pPr');
+            const pbb = getXmlChild(pPr, 'pageBreakBefore');
+            if (pbb) {
+              const b = parseBoolAttr(getWAttr(pbb, 'val', W_NS));
+              stylePbbMap.set(id, b !== false);
+            }
+          });
+        }
+      }
+
+      const resolveStylePbb = (styleId) => {
+        const visited = new Set();
+        let cur = styleId || defaultParaStyleId;
+        while (cur && !visited.has(cur)) {
+          visited.add(cur);
+          if (stylePbbMap.has(cur)) return stylePbbMap.get(cur);
+          cur = styleBasedOn.get(cur);
+        }
+        return false;
+      };
+
+      const docEntry = zip.file('word/document.xml');
+      if (!docEntry) return { buffer: arrayBuffer, stats };
+      const rawXml = await docEntry.async('text');
+      const doc = parser.parseFromString(rawXml, 'application/xml');
+      if (doc.getElementsByTagName('parsererror').length) return { buffer: arrayBuffer, stats };
+
+      const body = getXmlChild(doc.documentElement, 'body');
+      if (!body) return { buffer: arrayBuffer, stats };
+
+      let modified = false;
+
+      // 2. Lepas pembungkus <w:sdt> tingkat body jika di dalamnya ada paragraf dengan pemisah halaman
+      const containsPageBreak = (root) => {
+        const nodes = root.getElementsByTagName('*');
+        for (let i = 0; i < nodes.length; i++) {
+          const el = nodes[i];
+          if (el.localName === 'tbl') continue;
+          if (isXmlPageBreakNode(el, W_NS)) return true;
+          if (el.localName === 'pageBreakBefore' && parseBoolAttr(getWAttr(el, 'val', W_NS)) !== false) return true;
+        }
+        return false;
+      };
+
+      for (let pass = 0; pass < 3; pass++) {
+        let unwrappedInPass = false;
+        Array.from(body.children).forEach(ch => {
+          if (ch.localName !== 'sdt') return;
+          const sdtContent = getXmlChild(ch, 'sdtContent');
+          if (!sdtContent) return;
+          const hasBlockChild = Array.from(sdtContent.children).some(c =>
+            c.localName === 'p' || c.localName === 'tbl' || c.localName === 'sdt'
+          );
+          if (!hasBlockChild || !containsPageBreak(sdtContent)) return;
+          const frag = doc.createDocumentFragment();
+          while (sdtContent.firstChild) frag.appendChild(sdtContent.firstChild);
+          body.insertBefore(frag, ch);
+          body.removeChild(ch);
+          stats.unwrappedSdt++;
+          modified = true;
+          unwrappedInPass = true;
+        });
+        if (!unwrappedInPass) break;
+      }
+
+      // 3. Normalisasi pemisah halaman pada anak <w:p> langsung di dalam <w:body>
+      const origChildren = Array.from(body.childNodes);
+      const outNodes = [];
+      let sawBreak = true; // Cegah halaman kosong di awal dokumen
+
+      for (const child of origChildren) {
+        if (child.nodeType !== 1) {
+          outNodes.push(child);
+          continue;
+        }
+
+        if (child.localName === 'sectPr') {
+          outNodes.push(child);
+          sawBreak = true;
+          continue;
+        }
+
+        if (child.localName !== 'p') {
+          outNodes.push(child);
+          if (nodeHasVisibleXmlContent(child)) sawBreak = false;
+          continue;
+        }
+
+        const pPr = getXmlChild(child, 'pPr');
+        const sectPr = getXmlChild(pPr, 'sectPr');
+        const directPbb = getXmlChild(pPr, 'pageBreakBefore');
+        const pStyleEl = getXmlChild(pPr, 'pStyle');
+        const styleId = pStyleEl ? getWAttr(pStyleEl, 'val', W_NS) : null;
+        const hasStylePbb = resolveStylePbb(styleId);
+        const effPbb = directPbb
+          ? (parseBoolAttr(getWAttr(directPbb, 'val', W_NS)) !== false)
+          : hasStylePbb;
+
+        // Cek apakah paragraf memiliki w:br[page] atau w:lastRenderedPageBreak di anak <w:r> langsung
+        const pBodyNodes = Array.from(child.childNodes).filter(n => !(n.nodeType === 1 && n.localName === 'pPr'));
+        let hasDirectRunBreak = false;
+        for (const n of pBodyNodes) {
+          if (n.nodeType === 1 && n.localName === 'r') {
+            if (Array.from(n.childNodes).some(rc => isXmlPageBreakNode(rc, W_NS))) {
+              hasDirectRunBreak = true;
+              break;
+            }
+          }
+        }
+
+        if (!effPbb && !hasDirectRunBreak) {
+          outNodes.push(child);
+          if (nodeHasVisibleXmlContent(child)) sawBreak = false;
+          if (sectPr) {
+            const stypeEl = getXmlChild(sectPr, 'type');
+            const stype = stypeEl ? (getWAttr(stypeEl, 'val', W_NS) || '').toLowerCase() : 'nextpage';
+            if (stype !== 'continuous') sawBreak = true;
+          }
+          continue;
+        }
+
+        // Ada pageBreakBefore atau br[page]/lastRenderedPageBreak -> ubah menjadi urutan paragraf bersih
+        modified = true;
+
+        if (effPbb) {
+          stats.pageBreakBefore++;
+          if (!sawBreak) {
+            outNodes.push(makeXmlPageBreakPara(doc, W_NS));
+            sawBreak = true;
+          }
+        }
+
+        const overrideStylePbb = hasStylePbb;
+        if (!hasDirectRunBreak) {
+          const cleanP = doc.createElementNS(W_NS, 'w:p');
+          const cleanPPr = stripPageBreakBeforeAndSectPr(pPr, doc, W_NS, overrideStylePbb, false);
+          if (cleanPPr) {
+            if (sectPr) cleanPPr.appendChild(sectPr.cloneNode(true));
+            cleanP.appendChild(cleanPPr);
+          } else if (sectPr) {
+            const spWrap = doc.createElementNS(W_NS, 'w:pPr');
+            spWrap.appendChild(sectPr.cloneNode(true));
+            cleanP.appendChild(spWrap);
+          }
+          pBodyNodes.forEach(n => cleanP.appendChild(n.cloneNode(true)));
+          outNodes.push(cleanP);
+          if (nodeHasVisibleXmlContent(cleanP)) sawBreak = false;
+          if (sectPr) {
+            const stypeEl = getXmlChild(sectPr, 'type');
+            const stype = stypeEl ? (getWAttr(stypeEl, 'val', W_NS) || '').toLowerCase() : 'nextpage';
+            if (stype !== 'continuous') sawBreak = true;
+          }
+          continue;
+        }
+
+        // Pecah paragraf pada setiap br[page] / lastRenderedPageBreak di run langsung
+        const chunks = []; // { nodes: Node[], breakAfterKind: null | 'br' | 'lastRendered' }
+        let curNodes = [];
+        let curHasVisible = false;
+        let sawAnyVisibleBeforeChunk = false;
+
+        const pushBreakChunk = (kind) => {
+          chunks.push({ nodes: curNodes, hasVisible: curHasVisible, isCont: sawAnyVisibleBeforeChunk, breakAfterKind: kind });
+          if (curHasVisible) sawAnyVisibleBeforeChunk = true;
+          curNodes = [];
+          curHasVisible = false;
+        };
+
+        for (const n of pBodyNodes) {
+          if (n.nodeType !== 1 || n.localName !== 'r') {
+            curNodes.push(n.cloneNode(true));
+            if (nodeHasVisibleXmlContent(n)) curHasVisible = true;
+            continue;
+          }
+          const rPr = getXmlChild(n, 'rPr');
+          let curRunKids = [];
+          const flushRun = () => {
+            if (!curRunKids.length) return;
+            const rClone = doc.createElementNS(W_NS, 'w:r');
+            Array.from(n.attributes).forEach(attr => rClone.setAttribute(attr.name, attr.value));
+            if (rPr) rClone.appendChild(rPr.cloneNode(true));
+            curRunKids.forEach(k => rClone.appendChild(k));
+            curNodes.push(rClone);
+            curRunKids = [];
+          };
+
+          for (const rc of Array.from(n.childNodes)) {
+            if (rc.nodeType === 1 && rc.localName === 'rPr') continue;
+            if (isXmlPageBreakNode(rc, W_NS)) {
+              const kind = rc.localName === 'lastRenderedPageBreak' ? 'lastRendered' : 'br';
+              flushRun();
+              pushBreakChunk(kind);
+            } else {
+              curRunKids.push(rc.cloneNode(true));
+              if (nodeHasVisibleXmlContent(rc)) curHasVisible = true;
+            }
+          }
+          flushRun();
+        }
+        chunks.push({ nodes: curNodes, hasVisible: curHasVisible, isCont: sawAnyVisibleBeforeChunk, breakAfterKind: null });
+
+        let lastEmittedPara = null;
+        for (let ci = 0; ci < chunks.length; ci++) {
+          const ch = chunks[ci];
+          const isLast = (ci === chunks.length - 1);
+          const hasRealNodes = ch.hasVisible || (isLast && !!sectPr);
+          if (hasRealNodes) {
+            const np = doc.createElementNS(W_NS, 'w:p');
+            const npPr = stripPageBreakBeforeAndSectPr(
+              pPr,
+              doc,
+              W_NS,
+              overrideStylePbb,
+              ch.isCont && ch.hasVisible
+            );
+            if (npPr) np.appendChild(npPr);
+            ch.nodes.forEach(nd => np.appendChild(nd));
+            outNodes.push(np);
+            lastEmittedPara = np;
+            if (ch.hasVisible) sawBreak = false;
+          }
+
+          if (ch.breakAfterKind) {
+            if (ch.breakAfterKind === 'lastRendered') stats.lastRendered++;
+            else stats.splitBr++;
+            if (!sawBreak) {
+              outNodes.push(makeXmlPageBreakPara(doc, W_NS));
+              sawBreak = true;
+            }
+          }
+        }
+
+        if (sectPr) {
+          if (!lastEmittedPara) {
+            const spP = doc.createElementNS(W_NS, 'w:p');
+            const spWrap = doc.createElementNS(W_NS, 'w:pPr');
+            spWrap.appendChild(sectPr.cloneNode(true));
+            spP.appendChild(spWrap);
+            outNodes.push(spP);
+          } else {
+            let lPPr = getXmlChild(lastEmittedPara, 'pPr');
+            if (!lPPr) {
+              lPPr = doc.createElementNS(W_NS, 'w:pPr');
+              lastEmittedPara.insertBefore(lPPr, lastEmittedPara.firstChild);
+            }
+            lPPr.appendChild(sectPr.cloneNode(true));
+          }
+          const stypeEl = getXmlChild(sectPr, 'type');
+          const stype = stypeEl ? (getWAttr(stypeEl, 'val', W_NS) || '').toLowerCase() : 'nextpage';
+          if (stype !== 'continuous') sawBreak = true;
+        }
+      }
+
+      if (!modified) return { buffer: arrayBuffer, stats };
+
+      while (body.firstChild) body.removeChild(body.firstChild);
+      outNodes.forEach(nd => body.appendChild(nd));
+
+      let nextXml = serializer.serializeToString(doc);
+      if (!/^\s*<\?xml/i.test(nextXml)) {
+        nextXml = '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n' + nextXml;
+      }
+      zip.file('word/document.xml', nextXml);
+      const nextBuf = await zip.generateAsync({ type: 'arraybuffer', compression: 'STORE' });
+      return { buffer: nextBuf, stats };
+    } catch (e) {
+      console.warn('[Convertools DOCX v7] Pra-proses page break dilewati:', e);
+      return { buffer: arrayBuffer, stats };
+    }
+  }
+
+  function hasDomVisibleContent(el) {
+    if (!el) return false;
+    if (el.nodeType === 3) return (el.textContent || '').replace(/\u00a0/g, ' ').trim().length > 0;
+    if (el.nodeType !== 1) return false;
+    const tag = (el.tagName || '').toLowerCase();
+    if (tag === 'img' || tag === 'svg' || tag === 'canvas' || tag === 'table') return true;
+    if ((el.textContent || '').replace(/\u00a0/g, ' ').trim().length > 0) return true;
+    return !!el.querySelector('img, svg image, canvas, table');
+  }
+
+  function isBreakBeforeValue(val) {
+    return /^(page|always|left|right|recto|verso)$/i.test(String(val || '').trim());
+  }
+
+  function clearDomBreakStyles(el) {
+    if (!el || !el.style) return;
+    el.style.breakBefore = 'auto';
+    el.style.pageBreakBefore = 'auto';
+    el.style.breakAfter = 'auto';
+    el.style.pageBreakAfter = 'auto';
+  }
+
+  // Lapisan pengaman DOM: pecah <section.docx> bila docx-preview masih meninggalkan CSS break-before / break-after
+  function splitSectionsAtDomPageBreaks(iframeDoc, iframeWin) {
+    const sections = Array.from(iframeDoc.querySelectorAll('section.docx'));
+    let splitCount = 0;
+
+    sections.forEach(sec => {
+      const article = sec.querySelector('article');
+      if (!article) return;
+
+      const children = Array.from(article.children);
+      if (children.length < 2) return;
+
+      const groups = [];
+      let cur = [];
+
+      const flushGroup = () => {
+        if (cur.length && cur.some(hasDomVisibleContent)) {
+          groups.push(cur);
+        }
+        cur = [];
+      };
+
+      const elementHasBreakBefore = (el) => {
+        const cs = iframeWin.getComputedStyle(el);
+        return isBreakBeforeValue(el.style.breakBefore) ||
+          isBreakBeforeValue(el.style.pageBreakBefore) ||
+          isBreakBeforeValue(cs.breakBefore) ||
+          isBreakBeforeValue(cs.pageBreakBefore);
+      };
+
+      const elementHasBreakAfter = (el) => {
+        const cs = iframeWin.getComputedStyle(el);
+        return isBreakBeforeValue(el.style.breakAfter) ||
+          isBreakBeforeValue(el.style.pageBreakAfter) ||
+          isBreakBeforeValue(cs.breakAfter) ||
+          isBreakBeforeValue(cs.pageBreakAfter);
+      };
+
+      for (const ch of children) {
+        const tag = (ch.tagName || '').toLowerCase();
+        const isBreakOnlyEl = (tag === 'br' || tag === 'hr' || (ch.classList && ch.classList.contains('docx-page-break'))) &&
+          !hasDomVisibleContent(ch);
+
+        if (elementHasBreakBefore(ch) || (isBreakOnlyEl && (elementHasBreakBefore(ch) || elementHasBreakAfter(ch)))) {
+          flushGroup();
+          clearDomBreakStyles(ch);
+          if (!isBreakOnlyEl) cur.push(ch);
+          else if (elementHasBreakAfter(ch)) continue;
+          continue;
+        }
+
+        // Periksa <br> pemisah halaman yang bersarang di dalam paragraf langsung
+        if (tag === 'p' || tag === 'div') {
+          const innerBr = Array.from(ch.querySelectorAll('br')).find(b =>
+            elementHasBreakBefore(b) || elementHasBreakAfter(b)
+          );
+          if (innerBr && !ch.closest('table')) {
+            const beforeHas = (() => {
+              const range = iframeDoc.createRange();
+              range.setStart(ch, 0);
+              range.setEndBefore(innerBr);
+              const frag = range.cloneContents();
+              return Array.from(frag.childNodes).some(hasDomVisibleContent);
+            })();
+            const afterHas = (() => {
+              const range = iframeDoc.createRange();
+              range.setStartAfter(innerBr);
+              range.setEnd(ch, ch.childNodes.length);
+              const frag = range.cloneContents();
+              return Array.from(frag.childNodes).some(hasDomVisibleContent);
+            })();
+
+            if (beforeHas && afterHas) {
+              const afterRange = iframeDoc.createRange();
+              afterRange.setStartAfter(innerBr);
+              afterRange.setEnd(ch, ch.childNodes.length);
+              const afterFrag = afterRange.extractContents();
+              innerBr.remove();
+              cur.push(ch);
+              flushGroup();
+
+              const nextP = ch.cloneNode(false);
+              clearDomBreakStyles(nextP);
+              nextP.style.textIndent = '0px';
+              nextP.appendChild(afterFrag);
+              cur.push(nextP);
+              continue;
+            }
+          }
+        }
+
+        cur.push(ch);
+        if (elementHasBreakAfter(ch)) {
+          clearDomBreakStyles(ch);
+          flushGroup();
+        }
+      }
+      flushGroup();
+
+      if (groups.length <= 1) return;
+
+      const parent = sec.parentNode;
+      if (!parent) return;
+
+      const headerTpl = sec.querySelector('header');
+      const footerTpl = sec.querySelector('footer');
+      const frag = iframeDoc.createDocumentFragment();
+
+      groups.forEach((nodes, gIdx) => {
+        const cloneSec = sec.cloneNode(false);
+        if (headerTpl) cloneSec.appendChild(headerTpl.cloneNode(true));
+        const cloneArticle = article.cloneNode(false);
+        nodes.forEach(n => cloneArticle.appendChild(n));
+        cloneSec.appendChild(cloneArticle);
+        if (footerTpl) cloneSec.appendChild(footerTpl.cloneNode(true));
+        frag.appendChild(cloneSec);
+        if (gIdx > 0) splitCount++;
+      });
+
+      parent.insertBefore(frag, sec);
+      parent.removeChild(sec);
+    });
+
+    return splitCount;
+  }
+
+  function resetDocxPreviewBoxStyle() {
+    if (!docxPreview) return;
+    docxPreview.style.maxHeight = '';
+    docxPreview.style.padding = '';
+    docxPreview.style.whiteSpace = '';
+    docxPreview.style.overflowY = '';
+    docxPreview.style.scrollSnapType = '';
+  }
+
+  function applyDocxPreviewBoxStyle(paper, mobile) {
+    if (!docxPreview) return;
+    const isLand = paper.wPt > paper.hPt + 20;
+    const padX = mobile ? 9 : 14;
+    const padY = mobile ? 9 : 14;
+    docxPreview.style.padding = `${padY}px ${padX}px`;
+    docxPreview.style.whiteSpace = 'normal';
+    docxPreview.style.overflowY = 'auto';
+    docxPreview.style.scrollSnapType = 'y proximity';
+
+    const measuredW = docxPreview.clientWidth || (mobile ? 320 : 500);
+    const innerW = Math.max(200, measuredW - padX * 2 - 2);
+    const onePageH = Math.round(innerW * (paper.hPt / Math.max(1, paper.wPt))) + padY * 2 + 6;
+    const minH = isLand ? 240 : (mobile ? 460 : 560);
+    const maxH = isLand ? 520 : (mobile ? 640 : 840);
+    const targetMaxH = Math.max(minH, Math.min(maxH, onePageH));
+    docxPreview.style.maxHeight = `${targetMaxH}px`;
+  }
+
   async function renderDocxToIsolatedIframe(docxFile, baseName, setP) {
     if (!window.docx) {
       throw new Error('Library docx-preview belum termuat.');
+    }
+
+    if (docxFile.size > MAX_OFFICE_FILE_BYTES) {
+      throw new Error(`Ukuran file melebihi batas aman (${FT.formatBytes(MAX_OFFICE_FILE_BYTES)}).`);
     }
 
     setP(15, 'Membaca tata letak & gaya asli dokumen Word...');
@@ -1872,6 +2500,7 @@
 
     const iframe = document.createElement('iframe');
     iframe.setAttribute('aria-hidden', 'true');
+    iframe.setAttribute('sandbox', 'allow-same-origin allow-modals');
     iframe.style.cssText =
       'position:fixed;left:-12000px;top:0;width:1200px;height:1800px;border:0;background:#ffffff;pointer-events:none;z-index:-1;';
 
@@ -1940,7 +2569,8 @@
         throw new Error('Gagal menyiapkan ruang render terisolasi untuk dokumen Word.');
       }
 
-      await window.docx.renderAsync(arrayBuffer, mount, styleHost, {
+      const preBreakRes = await normalizeDocxPageBreaksInBuffer(arrayBuffer);
+      await window.docx.renderAsync(preBreakRes.buffer, mount, styleHost, {
         className: 'docx',
         inWrapper: true,
         ignoreWidth: false,
@@ -1960,6 +2590,7 @@
       // Baca model XML asli Word (margin, font tema/default, alignment tabel & paragraf)
       const fmtModel = await readDocxFormattingModel(arrayBuffer);
 
+      const domSplits = splitSectionsAtDomPageBreaks(iframeDoc, iframeWin);
       let pageEls = Array.from(iframeDoc.querySelectorAll('section.docx'));
       if (!pageEls.length) {
         pageEls = [mount];
@@ -2021,7 +2652,7 @@
       const kopStats = normalizeKopSuratMargins(iframeDoc, iframeWin, pageEls, fmtModel.sectionMargins);
       const tablesConstrained = constrainOverflowingTables(iframeDoc, iframeWin, pageEls);
       fmtStats.tablesConstrained = tablesConstrained;
-      console.info('[Convertools DOCX v6] Format & alignment:', fmtStats, '| Kop surat:', kopStats, '| Tabel dirapikan:', tablesConstrained);
+      console.info('[Convertools DOCX v7] Halaman:', pageEls.length, '| Break XML:', preBreakRes.stats, '| Split DOM:', domSplits, '| Format & alignment:', fmtStats, '| Kop surat:', kopStats, '| Tabel dirapikan:', tablesConstrained);
 
       await new Promise(res => iframeWin.requestAnimationFrame(res));
 
@@ -2118,19 +2749,37 @@
         </button>
       ` : '';
 
-      row.innerHTML = `
-        <span class="file-order-badge">${idx + 1}</span>
-        <div class="file-item-info">
-          <span class="file-item-name" title="${f.name}">${f.name}</span>
-          <span class="file-item-size">${FT.formatBytes(f.size)}</span>
-        </div>
-        <div class="file-item-actions">
-          ${reorderBtns}
-          <button type="button" class="icon-btn icon-btn-danger" data-action="remove" title="Hapus file" aria-label="Hapus file">
-            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>
-          </button>
-        </div>
+      const badge = document.createElement('span');
+      badge.className = 'file-order-badge';
+      badge.textContent = String(idx + 1);
+
+      const info = document.createElement('div');
+      info.className = 'file-item-info';
+
+      const nameEl = document.createElement('span');
+      nameEl.className = 'file-item-name';
+      nameEl.title = f.name;
+      nameEl.textContent = f.name;
+
+      const sizeEl = document.createElement('span');
+      sizeEl.className = 'file-item-size';
+      sizeEl.textContent = FT.formatBytes(f.size);
+
+      info.appendChild(nameEl);
+      info.appendChild(sizeEl);
+
+      const actions = document.createElement('div');
+      actions.className = 'file-item-actions';
+      actions.innerHTML = `
+        ${reorderBtns}
+        <button type="button" class="icon-btn icon-btn-danger" data-action="remove" title="Hapus file" aria-label="Hapus file">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        </button>
       `;
+
+      row.appendChild(badge);
+      row.appendChild(info);
+      row.appendChild(actions);
 
       const upBtn = row.querySelector('[data-action="up"]');
       const downBtn = row.querySelector('[data-action="down"]');
@@ -2191,6 +2840,7 @@
   function updateDocxModeUI() {
     docxFiles = [];
     renderDocxFileList();
+    resetDocxPreviewBoxStyle();
     docxResBody.classList.add('hidden');
     docxResEmpty.classList.remove('hidden');
 
@@ -2394,7 +3044,7 @@
               thumb.src = srcCanvas.toDataURL('image/jpeg', 0.65);
               thumb.alt = `Halaman ${totalOutPages}`;
               thumb.style.cssText =
-                'width:100%;display:block;margin-bottom:10px;border:1px solid #cbd5e1;border-radius:4px;background:#fff;';
+                'width:100%;max-width:100%;height:auto;display:block;margin:0 auto 12px;border:1px solid #cbd5e1;border-radius:6px;background:#fff;box-shadow:0 2px 6px rgba(15,23,42,0.06);scroll-snap-align:start;box-sizing:border-box;';
               previewFrag.appendChild(thumb);
               previewCount++;
             }
@@ -2460,27 +3110,32 @@
               // Pas 1 lembar kertas -> tetap gunakan ukuran kertas standar tanpa distorsi
               await embedSlice(canvas, pagePaper.wPt, pagePaper.hPt, i + 1);
             } else {
-              // Halaman terlalu tinggi (mis. 1408pt) -> pecah otomatis per tinggi kertas di celah putih
+              // Halaman terlalu tinggi (mis. Daftar Isi panjang) -> pecah otomatis per tinggi kertas di celah putih
               const mainCtx = canvas.getContext('2d', { willReadFrequently: true });
+              const iframeWinForPad = iframe && iframe.contentWindow;
+              const secPadTopPx = iframeWinForPad ? (parseFloat(iframeWinForPad.getComputedStyle(el).paddingTop) || 0) : 0;
+              const contPadTopPx = Math.min(Math.round(sliceMaxPxH * 0.06), Math.max(0, Math.round(secPadTopPx * safeScale)));
               let offsetY = 0;
               while (offsetY < canvas.height) {
+                const topPad = offsetY > 0 ? contPadTopPx : 0;
+                const availH = Math.max(100, sliceMaxPxH - topPad);
                 const remain = canvas.height - offsetY;
                 let cutY = canvas.height;
-                if (remain > sliceMaxPxH * 1.04) {
-                  const ideal = offsetY + sliceMaxPxH;
-                  cutY = findCleanBreakY(mainCtx, canvas.width, ideal, Math.round(sliceMaxPxH * 0.12));
+                if (remain > availH * 1.04) {
+                  const ideal = offsetY + availH;
+                  cutY = findCleanBreakY(mainCtx, canvas.width, ideal, Math.round(availH * 0.12));
                   if (cutY <= offsetY + 40) cutY = Math.min(canvas.height, ideal);
                 }
-                const segH = cutY - offsetY;
+                const segH = Math.min(availH, cutY - offsetY);
                 const sliceCanvas = document.createElement('canvas');
                 sliceCanvas.width = canvas.width;
                 sliceCanvas.height = sliceMaxPxH;
                 const sCtx = sliceCanvas.getContext('2d');
                 sCtx.fillStyle = '#ffffff';
                 sCtx.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
-                sCtx.drawImage(canvas, 0, offsetY, canvas.width, segH, 0, 0, canvas.width, segH);
+                sCtx.drawImage(canvas, 0, offsetY, canvas.width, segH, 0, topPad, canvas.width, segH);
 
-                if (offsetY === 0 || segH > sliceMaxPxH * 0.12 || !isCanvasMostlyBlank(sCtx, sliceCanvas.width, segH)) {
+                if (offsetY === 0 || segH > sliceMaxPxH * 0.12 || !isCanvasMostlyBlank(sCtx, sliceCanvas.width, segH + topPad)) {
                   await embedSlice(sliceCanvas, pagePaper.wPt, pagePaper.hPt, i + 1);
                 }
                 sliceCanvas.width = 0;
@@ -2506,6 +3161,10 @@
           const pdfBytes = await pdfDoc.save();
           const pdfBlob = new Blob([pdfBytes], { type: 'application/pdf' });
 
+          if (totalOutPages <= previewCount) {
+            const imgsInFrag = previewFrag.querySelectorAll('img');
+            if (imgsInFrag.length) imgsInFrag[imgsInFrag.length - 1].style.marginBottom = '0';
+          }
           docxPreview.appendChild(previewFrag);
           docxPreview.classList.remove('hidden');
           const paperLabel = paper.sizeCss.split(' ')[0].toUpperCase();
@@ -2515,6 +3174,7 @@
             `${baseName}.pdf`,
             `${totalOutPages} halaman (${paperLabel})`
           );
+          applyDocxPreviewBoxStyle(paper, mobile);
           const notes = [];
           if (activePrintKopStats && activePrintKopStats.adjusted > 0) {
             notes.push(`kop ${activePrintKopStats.adjusted}/${activePrintKopStats.found}`);
@@ -2532,6 +3192,7 @@
           setP(40, 'Mengekstrak teks dokumen...');
           const { value: text } = await window.mammoth.extractRawText({ arrayBuffer: await docxFile.arrayBuffer() });
           const txtBlob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+          resetDocxPreviewBoxStyle();
           docxPreview.textContent = text || '(Tidak ada teks ditemukan)';
           docxPreview.classList.remove('hidden');
           showDocxResult(txtBlob, docxFile.size, `${baseName}.txt`, `${text.length.toLocaleString('id-ID')} karakter`);
@@ -2660,23 +3321,46 @@
         showPptxResult(res.blob, pptxFile.size, `${baseName}-compressed.pptx`, `${res.compressedCount}/${res.totalMedia} media dikompres`);
       } else if (pptxMode === 'extract-img') {
         setP(20, 'Mencari gambar di dalam slide...');
-        const zip = await window.JSZip.loadAsync(await pptxFile.arrayBuffer());
-        const mediaPaths = Object.keys(zip.files).filter(n => n.startsWith('ppt/media/') && /\.(jpe?g|png|gif|webp|svg)$/i.test(n));
+        const zip = await safeLoadZip(pptxFile);
+        const mediaPaths = Object.keys(zip.files).filter(n =>
+          n.startsWith('ppt/media/') &&
+          !zip.files[n].dir &&
+          !n.includes('..') &&
+          !n.includes('\\') &&
+          /\.(jpe?g|png|gif|webp|svg)$/i.test(n)
+        );
         if (!mediaPaths.length) {
           FT.toast('Tidak ada gambar yang ditemukan di dalam PPTX ini.');
           return;
         }
         const outZip = new window.JSZip();
+        const usedNames = new Set();
         pptxGallery.classList.remove('hidden');
         for (let i = 0; i < mediaPaths.length; i++) {
           setP(25 + (i / mediaPaths.length) * 65, `Mengekstrak gambar ${i + 1}/${mediaPaths.length}...`);
           const blob = await zip.files[mediaPaths[i]].async('blob');
-          const fname = mediaPaths[i].split('/').pop();
+          const rawFname = mediaPaths[i].split('/').pop() || `image_${i + 1}`;
+          let fname = rawFname.replace(/[^a-zA-Z0-9._-]/g, '_') || `image_${i + 1}`;
+          if (usedNames.has(fname.toLowerCase())) {
+            const dotIdx = fname.lastIndexOf('.');
+            fname = dotIdx > 0
+              ? `${fname.slice(0, dotIdx)}_${i + 1}${fname.slice(dotIdx)}`
+              : `${fname}_${i + 1}`;
+          }
+          usedNames.add(fname.toLowerCase());
           outZip.file(fname, blob);
           const url = URL.createObjectURL(blob);
           const item = document.createElement('div');
           item.className = 'gallery-item';
-          item.innerHTML = `<img src="${url}" alt="${fname}" /><a href="${url}" download="${fname}">${fname}</a>`;
+          const img = document.createElement('img');
+          img.src = url;
+          img.alt = fname;
+          const link = document.createElement('a');
+          link.href = url;
+          link.download = fname;
+          link.textContent = fname;
+          item.appendChild(img);
+          item.appendChild(link);
           pptxGallery.appendChild(item);
         }
         const zipBlob = await outZip.generateAsync({ type: 'blob' });
@@ -2684,7 +3368,7 @@
         pptxBanner.innerHTML = `&#10004; Berhasil mengekstrak ${mediaPaths.length} gambar dari presentasi!`;
       } else {
         setP(30, 'Membaca teks dari setiap slide...');
-        const zip = await window.JSZip.loadAsync(await pptxFile.arrayBuffer());
+        const zip = await safeLoadZip(pptxFile);
         const slidePaths = Object.keys(zip.files)
           .filter(n => /^ppt\/slides\/slide\d+\.xml$/i.test(n))
           .sort((a, b) => {
