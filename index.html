@@ -768,6 +768,7 @@
             <h2 class="card-title">Pilih Mode PowerPoint (.pptx)</h2>
             <div class="pill-group" id="pptx-mode-pills">
               <button type="button" class="pill active" data-mode="compress">Kompres PPTX</button>
+              <button type="button" class="pill" data-mode="to-pdf">PPTX &rarr; PDF</button>
               <button type="button" class="pill" data-mode="extract-img">Ekstrak Gambar</button>
               <button type="button" class="pill" data-mode="extract-txt">Ekstrak Teks Slide</button>
             </div>
@@ -812,6 +813,30 @@
               </div>
             </div>
 
+            <div id="pptx-opt-topdf" class="mode-options hidden">
+              <div class="field">
+                <label class="field-label">Tata Letak Halaman (Slide per Halaman)</label>
+                <div class="pill-group" id="pptx-pdf-layout-pills">
+                  <button type="button" class="pill active" data-layout="1">1 Slide (Default)</button>
+                  <button type="button" class="pill" data-layout="2">2 Slide / Hal.</button>
+                  <button type="button" class="pill" data-layout="4">4 Slide / Hal.</button>
+                  <button type="button" class="pill" data-layout="6">6 Slide / Hal.</button>
+                </div>
+              </div>
+              <div class="toggle-row" id="pptx-slidenum-wrap" style="margin: 0 0 0.75rem;">
+                <label class="toggle-item">
+                  <input type="checkbox" id="pptx-pdf-slidenum" checked />
+                  <span class="toggle-track"></span>
+                  <span>Tampilkan nomor slide &amp; bingkai tipis (mode 2 / 4 / 6 slide)</span>
+                </label>
+              </div>
+              <p class="hint-text">Klik <strong>Konversi ke PDF</strong> untuk mengunduh file PDF langsung, atau gunakan cetak vektor browser agar teks slide tetap bisa diseleksi dan sangat tajam.</p>
+              <button type="button" id="pptx-direct-print-btn" class="btn-outline btn-lg" style="width:100%;margin-top:0.65rem;" disabled>
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+                <span>Langsung Cetak / Simpan PDF (Vektor)</span>
+              </button>
+            </div>
+
             <div id="pptx-opt-img" class="mode-options hidden">
               <p class="hint-text">Mengekstrak seluruh gambar media dari dalam presentasi untuk diunduh satu per satu atau sebagai ZIP.</p>
             </div>
@@ -840,7 +865,7 @@
               <div class="empty-icon">
                 <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
               </div>
-              <p>Unggah file <strong>.pptx</strong> untuk mengompres ukuran presentasi atau mengekstrak gambar &amp; teks slide.</p>
+              <p>Unggah file <strong>.pptx</strong> untuk mengompres, mengonversi ke PDF, atau mengekstrak gambar &amp; teks slide.</p>
             </div>
 
             <div id="pptx-result-body" class="hidden">
@@ -863,11 +888,17 @@
 
               <div id="pptx-preview-gallery" class="gallery-grid hidden"></div>
               <div id="pptx-preview-text" class="doc-preview hidden"></div>
+              <div id="pptx-preview-pdf" class="doc-preview hidden"></div>
 
               <a id="pptx-download-btn" class="btn-emerald btn-lg" download>
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                 <span id="pptx-download-label">Unduh Hasil</span>
               </a>
+
+              <button type="button" id="pptx-print-pdf-btn" class="btn-outline btn-lg hidden" style="width:100%;margin-top:0.65rem;">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 6 2 18 2 18 9"/><path d="M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>
+                <span>Cetak / Simpan PDF (Vektor)</span>
+              </button>
             </div>
           </div>
         </div>
