@@ -1182,7 +1182,8 @@
       docDefaultFontSizePt: null,
       explicitTimesNewRomanUsed: false,
       tables: [],
-      bodyParas: []
+      bodyParas: [],
+      drawings: []
     };
     if (!window.JSZip) return model;
 
@@ -1560,6 +1561,125 @@
             }
           }
         });
+
+        // 4. Ekstrak seluruh gambar/logo di body (wp:inline, wp:anchor, & w:pict) sesuai urutan XML asli
+        const hasAncestorName = (node, localName) => {
+          let cur = node && node.parentNode;
+          while (cur && cur !== bodyNode) {
+            if (cur.nodeType === 1 && cur.localName === localName) return true;
+            cur = cur.parentNode;
+          }
+          return false;
+        };
+        const findAncestorName = (node, localName) => {
+          let cur = node && node.parentNode;
+          while (cur && cur !== bodyNode) {
+            if (cur.nodeType === 1 && cur.localName === localName) return cur;
+            cur = cur.parentNode;
+          }
+          return null;
+        };
+        const allBodyNodes = bodyNode.getElementsByTagName('*');
+        for (let i = 0; i < allBodyNodes.length; i++) {
+          const el = allBodyNodes[i];
+          const ln = el.localName;
+          if (ln !== 'drawing' && ln !== 'pict') continue;
+          if (hasAncestorName(el, 'Fallback')) continue;
+
+          const pNode = findAncestorName(el, 'p');
+          const inTable = hasAncestorName(el, 'tbl');
+          const inTextbox = hasAncestorName(el, 'txbxContent');
+          const paraAlign = pNode ? resolveParaAlign(pNode, null).align : 'left';
+
+          if (ln === 'drawing') {
+            // Hanya proses drawing yang berisi gambar (a:blip), bukan shape teks murni
+            const hasBlip = Array.from(el.getElementsByTagName('*')).some(n => n.localName === 'blip');
+            if (!hasBlip) continue;
+
+            const anchorEl = getXmlChild(el, 'anchor');
+            const inlineEl = getXmlChild(el, 'inline');
+            const boxNode = anchorEl || inlineEl;
+            if (!boxNode) continue;
+
+            const extEl = getXmlChild(boxNode, 'extent');
+            const wPx = extEl ? (parseFloat(extEl.getAttribute('cx') || '0') / 9525) : 0;
+            const hPx = extEl ? (parseFloat(extEl.getAttribute('cy') || '0') / 9525) : 0;
+
+            if (anchorEl) {
+              const posH = getXmlChild(anchorEl, 'positionH');
+              const relH = posH ? (posH.getAttribute('relativeFrom') || 'column').toLowerCase() : 'column';
+              const alignEl = getXmlChild(posH, 'align');
+              const offEl = getXmlChild(posH, 'posOffset');
+              const alignH = alignEl ? (alignEl.textContent || '').trim().toLowerCase() : null;
+              const offEmu = offEl ? parseFloat(offEl.textContent) : NaN;
+              const offsetHPx = Number.isFinite(offEmu) ? (offEmu / 9525) : null;
+
+              let wrapType = 'none';
+              if (getXmlChild(anchorEl, 'wrapTopAndBottom')) wrapType = 'topAndBottom';
+              else if (getXmlChild(anchorEl, 'wrapSquare')) wrapType = 'square';
+              else if (getXmlChild(anchorEl, 'wrapTight')) wrapType = 'tight';
+              else if (getXmlChild(anchorEl, 'wrapThrough')) wrapType = 'through';
+
+              model.drawings.push({
+                kind: 'anchor',
+                wPx,
+                hPx,
+                inTable,
+                inTextbox,
+                paraAlign,
+                relH,
+                alignH,
+                offsetHPx,
+                wrapType
+              });
+            } else {
+              model.drawings.push({
+                kind: 'inline',
+                wPx,
+                hPx,
+                inTable,
+                inTextbox,
+                paraAlign,
+                relH: null,
+                alignH: null,
+                offsetHPx: null,
+                wrapType: 'inline'
+              });
+            }
+          } else if (ln === 'pict') {
+            const hasImgData = Array.from(el.getElementsByTagName('*')).some(n => n.localName === 'imagedata');
+            if (!hasImgData) continue;
+            const shapeEl = Array.from(el.getElementsByTagName('*')).find(n => n.localName === 'shape');
+            const st = shapeEl ? (shapeEl.getAttribute('style') || '') : '';
+            const posMatch = st.match(/mso-position-horizontal\s*:\s*([a-z]+)/i);
+            const relMatch = st.match(/mso-position-horizontal-relative\s*:\s*([a-z]+)/i);
+            const mlMatch = st.match(/margin-left\s*:\s*([-0-9.]+)\s*(pt|px|in|cm|mm)/i);
+            let offsetHPx = null;
+            if (mlMatch) {
+              const v = parseFloat(mlMatch[1]);
+              const u = mlMatch[2].toLowerCase();
+              if (Number.isFinite(v)) {
+                offsetHPx = u === 'pt' ? (v * 96) / 72
+                  : u === 'in' ? v * 96
+                  : u === 'cm' ? (v * 96) / 2.54
+                  : u === 'mm' ? (v * 96) / 25.4
+                  : v;
+              }
+            }
+            model.drawings.push({
+              kind: posMatch ? 'anchor' : 'inline',
+              wPx: 0,
+              hPx: 0,
+              inTable,
+              inTextbox,
+              paraAlign,
+              relH: relMatch ? relMatch[1].toLowerCase() : 'column',
+              alignH: posMatch ? posMatch[1].toLowerCase() : null,
+              offsetHPx,
+              wrapType: 'none'
+            });
+          }
+        }
       }
     } catch (e) {
       console.warn('[Convertools DOCX v5] Pembacaan XML tambahan dilewati:', e);
@@ -2196,6 +2316,170 @@
         });
       });
     });
+
+    return stats;
+  }
+
+  // Sinkronkan posisi & perataan seluruh gambar/logo body dengan XML Word asli (wp:inline, wp:anchor, w:pict)
+  function applyDocxImagePositionsFromXml(iframeDoc, iframeWin, pageEls, drawings) {
+    const stats = { xmlCount: drawings ? drawings.length : 0, domCount: 0, matched: 0, adjusted: 0 };
+    if (!drawings || !drawings.length || !pageEls || !pageEls.length) return stats;
+
+    // Kumpulkan semua elemen gambar di body (di luar header, footer, & kop surat yang sudah ditangani)
+    const domImgs = [];
+    pageEls.forEach(sec => {
+      Array.from(sec.querySelectorAll('img, svg')).forEach(el => {
+        if (el.closest('header') || el.closest('footer')) return;
+        const tag = (el.tagName || '').toLowerCase();
+        if (tag === 'svg' && !el.querySelector('image')) return;
+        if (el.getAttribute('data-kop-centered') === '1') return;
+        const cs = iframeWin.getComputedStyle(el);
+        if (cs.display === 'none' || cs.visibility === 'hidden') return;
+        const r = el.getBoundingClientRect();
+        if (r.width <= 6 || r.height <= 6) return;
+        domImgs.push({ el, sec, rect: r });
+      });
+    });
+    stats.domCount = domImgs.length;
+    if (!domImgs.length) return stats;
+
+    const sizesRoughlyMatch = (domRect, xmlItem) => {
+      if (!xmlItem.wPx || !xmlItem.hPx) return true;
+      const rW = domRect.width / xmlItem.wPx;
+      const rH = domRect.height / xmlItem.hPx;
+      return rW >= 0.45 && rW <= 2.2 && rH >= 0.45 && rH <= 2.2;
+    };
+
+    let xmlCursor = 0;
+    for (let d = 0; d < domImgs.length && xmlCursor < drawings.length; d++) {
+      const { el, sec } = domImgs[d];
+      const inDomTable = !!el.closest('table');
+
+      let hitIdx = -1;
+      for (let k = xmlCursor; k < Math.min(drawings.length, xmlCursor + 4); k++) {
+        if (drawings[k].inTable === inDomTable && sizesRoughlyMatch(domImgs[d].rect, drawings[k])) {
+          hitIdx = k;
+          break;
+        }
+      }
+      if (hitIdx === -1) {
+        for (let k = xmlCursor; k < Math.min(drawings.length, xmlCursor + 3); k++) {
+          if (sizesRoughlyMatch(domImgs[d].rect, drawings[k])) {
+            hitIdx = k;
+            break;
+          }
+        }
+      }
+      if (hitIdx === -1) continue;
+
+      const item = drawings[hitIdx];
+      xmlCursor = hitIdx + 1;
+      stats.matched++;
+
+      const pEl = el.closest('p');
+      const secRect = sec.getBoundingClientRect();
+      if (secRect.width < 120) continue;
+
+      // Kasus 1: Gambar inline (mengikuti alignment paragraf Word: center / right / left)
+      if (item.kind === 'inline' || item.inTextbox) {
+        if (pEl && item.paraAlign) {
+          const curAlign = (iframeWin.getComputedStyle(pEl).textAlign || '').toLowerCase();
+          if (curAlign !== item.paraAlign) {
+            pEl.style.setProperty('text-align', item.paraAlign, 'important');
+            stats.adjusted++;
+          }
+          const isImageOnlyPara = normDocxText(pEl.textContent) === '';
+          if (isImageOnlyPara && (item.paraAlign === 'center' || item.paraAlign === 'right')) {
+            const curIndent = parseFloat(iframeWin.getComputedStyle(pEl).textIndent) || 0;
+            if (Math.abs(curIndent) > 1) {
+              pEl.style.setProperty('text-indent', '0px', 'important');
+              stats.adjusted++;
+            }
+          }
+          // Jika img atau wrapper langsung di dalam <p> memakai display:block, text-align tidak memusatkannya
+          const elCs = iframeWin.getComputedStyle(el);
+          if (item.paraAlign === 'center' && elCs.display === 'block') {
+            el.style.setProperty('margin-left', 'auto', 'important');
+            el.style.setProperty('margin-right', 'auto', 'important');
+            stats.adjusted++;
+          } else if (item.paraAlign === 'right' && elCs.display === 'block') {
+            el.style.setProperty('margin-left', 'auto', 'important');
+            el.style.setProperty('margin-right', '0px', 'important');
+            stats.adjusted++;
+          }
+        }
+        continue;
+      }
+
+      // Kasus 2: Gambar floating / anchored (wp:anchor dengan positionH align / posOffset)
+      const secCs = iframeWin.getComputedStyle(sec);
+      const padL = parseFloat(secCs.paddingLeft) || 0;
+      const padR = parseFloat(secCs.paddingRight) || 0;
+      const contentW = Math.max(80, secRect.width - padL - padR);
+
+      let refLeft = padL;
+      let refWidth = contentW;
+      if (item.relH === 'page') {
+        refLeft = 0;
+        refWidth = secRect.width;
+      } else {
+        const td = el.closest('td, th');
+        if (td) {
+          const tdRect = td.getBoundingClientRect();
+          const tdCs = iframeWin.getComputedStyle(td);
+          const tdPL = parseFloat(tdCs.paddingLeft) || 0;
+          const tdPR = parseFloat(tdCs.paddingRight) || 0;
+          refLeft = (tdRect.left - secRect.left) + tdPL;
+          refWidth = Math.max(40, tdRect.width - tdPL - tdPR);
+        }
+      }
+
+      // Cari wrapper posisi/float milik drawing di dalam paragraf
+      let targetEl = el;
+      let anc = el.parentElement;
+      while (anc && anc !== sec && anc !== pEl) {
+        const tag = (anc.tagName || '').toLowerCase();
+        if (tag === 'article' || tag === 'td' || tag === 'th' || tag === 'table' || tag === 'tr') break;
+        const aCs = iframeWin.getComputedStyle(anc);
+        if (aCs.position === 'absolute' || aCs.position === 'fixed' || aCs.position === 'relative' ||
+            aCs.float === 'left' || aCs.float === 'right') {
+          targetEl = anc;
+        }
+        anc = anc.parentElement;
+      }
+
+      const imgRect = el.getBoundingClientRect();
+      let targetLeft = null;
+      if (item.alignH === 'center') {
+        targetLeft = refLeft + (refWidth - imgRect.width) / 2;
+      } else if (item.alignH === 'right') {
+        targetLeft = refLeft + refWidth - imgRect.width;
+      } else if (item.alignH === 'left') {
+        targetLeft = refLeft;
+      } else if (item.offsetHPx !== null && Number.isFinite(item.offsetHPx)) {
+        targetLeft = refLeft + item.offsetHPx;
+      } else if (item.paraAlign === 'center') {
+        targetLeft = refLeft + (refWidth - imgRect.width) / 2;
+      } else if (item.paraAlign === 'right') {
+        targetLeft = refLeft + refWidth - imgRect.width;
+      }
+
+      if (targetLeft === null) continue;
+      targetLeft = Math.max(0, Math.min(Math.max(0, secRect.width - imgRect.width), targetLeft));
+
+      const currentLeft = imgRect.left - secRect.left;
+      if (Math.abs(currentLeft - targetLeft) > 2) {
+        const tCs = iframeWin.getComputedStyle(targetEl);
+        const isImageOnlyPara = !pEl || normDocxText(pEl.textContent) === '';
+        if ((tCs.float === 'left' || tCs.float === 'right') &&
+            (item.alignH === 'center' || item.wrapType === 'topAndBottom' || isImageOnlyPara)) {
+          targetEl.style.setProperty('float', 'none', 'important');
+          targetEl.style.setProperty('display', 'block', 'important');
+        }
+        shiftElementToPageLeft(targetEl, el, sec, targetLeft, iframeWin);
+        stats.adjusted++;
+      }
+    }
 
     return stats;
   }
@@ -3339,7 +3623,8 @@ ${fontLinksHtml}
           docDefaultFontSizePt: null,
           explicitTimesNewRomanUsed: false,
           tables: [],
-          bodyParas: []
+          bodyParas: [],
+          drawings: []
         }));
 
       setP(21, 'Memeriksa pemisahan halaman...');
@@ -3430,14 +3715,16 @@ ${fontLinksHtml}
       const kopStats = normalizeKopSuratMargins(iframeDoc, iframeWin, pageEls, fmtModel.sectionMargins);
       const tablesConstrained = constrainOverflowingTables(iframeDoc, iframeWin, pageEls);
       const imagesConstrained = constrainOverflowingImages(iframeDoc, iframeWin, pageEls);
+      const imgPosStats = applyDocxImagePositionsFromXml(iframeDoc, iframeWin, pageEls, fmtModel.drawings);
       const prunedEmpty = pruneTrailingEmptyBlocks(pageEls);
       const refreshedPageNums = refreshStaticPageNumbers(pageEls);
       fmtStats.tablesConstrained = tablesConstrained;
       fmtStats.imagesConstrained = imagesConstrained;
+      fmtStats.imgPosAdjusted = imgPosStats.adjusted;
       fmtStats.prunedEmpty = prunedEmpty;
       fmtStats.refreshedPageNums = refreshedPageNums;
       console.info(
-        '[Convertools DOCX v9] Halaman:', pageEls.length,
+        '[Convertools DOCX v10] Halaman:', pageEls.length,
         '| Offline:', !isOnline,
         '| Fallback render:', usedFallbackRender,
         '| Empty sec:', emptySecsRemoved,
@@ -3445,8 +3732,9 @@ ${fontLinksHtml}
         '| Split DOM:', domSplits,
         '| Format & alignment:', fmtStats,
         '| Kop surat:', kopStats,
+        '| Posisi gambar:', imgPosStats,
         '| Tabel:', tablesConstrained,
-        '| Gambar:', imagesConstrained,
+        '| Gambar dirapikan:', imagesConstrained,
         '| Baris kosong:', prunedEmpty,
         '| PageNum:', refreshedPageNums
       );
