@@ -3915,6 +3915,8 @@ ${fontLinksHtml}
     }
   }
 
+  let activeBlobPrintUrl = null;
+
   function cleanupHostPrintArtifacts() {
     document.documentElement.classList.remove('ct-printing-host');
     document.body.classList.remove('ct-printing-host');
@@ -3923,163 +3925,213 @@ ${fontLinksHtml}
     if (oldRoot) oldRoot.remove();
   }
 
-  // Cetak vektor via jendela utama (window.print) agar andal di Chrome Android, iOS Safari, & PWA HP
-  // Menggunakan kelas aktif .ct-printing-host + @media print tanpa media="print" attribute agar
-  // Android Print Spooler tidak pernah menangkap halaman antarmuka web saat snapshot cetak dibuat.
-  function printViaHostWindow(iframe, baseName) {
+  // Cetak vektor di Android / iOS / PWA HP menggunakan tab baru Blob HTML murni.
+  // Tab ini hanya berisi dokumen hasil render (tanpa antarmuka web Convertools7 sama sekali),
+  // sehingga dialog Save as PDF Android tidak akan pernah mencetak halaman form web.
+  function printViaBlobTab(iframe, baseName) {
     const iframeDoc = iframe && iframe.contentDocument;
     if (!iframeDoc || !iframeDoc.body) {
       FT.toast('Pratinjau vektor belum siap. Coba proses ulang dokumen.');
       return;
     }
 
-    cleanupHostPrintArtifacts();
+    const safeTitle = escapeHtmlTitle(baseName || 'dokumen');
 
-    const prevTitle = document.title;
-    let restored = false;
-    let safetyTimer = null;
-    const cleanup = () => {
-      if (restored) return;
-      restored = true;
-      if (safetyTimer) clearTimeout(safetyTimer);
-      document.title = prevTitle;
-      window.removeEventListener('afterprint', cleanup);
-      cleanupHostPrintArtifacts();
-    };
+    // 1. Kumpulkan link Google Fonts dari iframe
+    const fontLinks = [];
+    iframeDoc.querySelectorAll('link[rel="stylesheet"]').forEach(lk => {
+      const href = lk.getAttribute('href');
+      if (href) {
+        fontLinks.push(`<link rel="stylesheet" href="${escapeHtmlTitle(href)}" />`);
+      }
+    });
+
+    // 2. Kumpulkan seluruh CSS hasil render iframe (docx-style-host, docx-print-rules, pptx styles)
+    let combinedCss = '';
+    iframeDoc.querySelectorAll('style').forEach(st => {
+      if (st.textContent) combinedCss += '\n' + st.textContent;
+    });
+
+    // 3. Kloning konten halaman bersih tanpa tag <script>
+    const sourceNode =
+      iframeDoc.getElementById('docx-mount') ||
+      iframeDoc.getElementById('pptx-doc') ||
+      iframeDoc.body;
+    const cloned = sourceNode.cloneNode(true);
+    cloned.querySelectorAll('script').forEach(s => s.remove());
+    const bodyHtml = cloned.innerHTML;
+
+    const blobHtml = `<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>${safeTitle}</title>
+  ${fontLinks.join('\n  ')}
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: #e2e8f0;
+      color: #000000;
+      -webkit-print-color-adjust: exact !important;
+      print-color-adjust: exact !important;
+    }
+    .ct-blob-toolbar {
+      position: sticky;
+      top: 0;
+      z-index: 9999;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      padding: 10px 14px;
+      background: #0f172a;
+      color: #ffffff;
+      font-family: system-ui, -apple-system, sans-serif;
+      font-size: 14px;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.25);
+    }
+    .ct-blob-toolbar button {
+      border: 0;
+      border-radius: 8px;
+      padding: 8px 16px;
+      font-size: 14px;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    .ct-blob-print-btn {
+      background: #2563eb;
+      color: #ffffff;
+    }
+    .ct-blob-close-btn {
+      background: #334155;
+      color: #f8fafc;
+    }
+    #ct-blob-doc {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 16px;
+      padding: 16px 8px 32px;
+      overflow-x: auto;
+    }
+    #ct-blob-doc .docx-wrapper {
+      background: transparent !important;
+      padding: 0 !important;
+      margin: 0 auto !important;
+      display: flex !important;
+      flex-direction: column !important;
+      align-items: center !important;
+      gap: 16px !important;
+    }
+    #ct-blob-doc section.docx {
+      background: #ffffff !important;
+      box-shadow: 0 4px 14px rgba(15, 23, 42, 0.14) !important;
+      margin: 0 auto !important;
+    }
+    section.docx,
+    section.docx p,
+    section.docx span,
+    section.docx div,
+    section.docx td,
+    section.docx th {
+      letter-spacing: 0px !important;
+      word-spacing: normal !important;
+      font-variant-ligatures: none;
+      font-kerning: normal;
+      text-rendering: geometricPrecision;
+    }
+    section.docx p {
+      text-justify: inter-word;
+      overflow-wrap: break-word;
+      word-break: normal;
+    }
+    @media print {
+      .ct-blob-toolbar {
+        display: none !important;
+      }
+      html, body {
+        margin: 0 !important;
+        padding: 0 !important;
+        background: #ffffff !important;
+        overflow: visible !important;
+      }
+      #ct-blob-doc,
+      #ct-blob-doc .docx-wrapper {
+        display: block !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        gap: 0 !important;
+        background: #ffffff !important;
+        overflow: visible !important;
+      }
+      #ct-blob-doc section.docx {
+        box-shadow: none !important;
+        margin: 0 !important;
+        border: none !important;
+      }
+    }
+  </style>
+  <style>${combinedCss}</style>
+</head>
+<body>
+  <div class="ct-blob-toolbar">
+    <button type="button" class="ct-blob-print-btn" onclick="window.print()">Cetak / Simpan PDF</button>
+    <button type="button" class="ct-blob-close-btn" onclick="window.close()">Tutup</button>
+  </div>
+  <div id="ct-blob-doc">${bodyHtml}</div>
+  <script>
+    (function () {
+      var printed = false;
+      function doPrint() {
+        if (printed) return;
+        printed = true;
+        try { window.focus(); window.print(); } catch (e) {}
+      }
+      if (document.fonts && document.fonts.ready) {
+        Promise.race([document.fonts.ready, new Promise(function (r) { setTimeout(r, 900); })])
+          .then(function () { setTimeout(doPrint, 250); });
+      } else {
+        setTimeout(doPrint, 600);
+      }
+    })();
+  <\/script>
+</body>
+</html>`;
 
     try {
-      // 1. Salin Google Fonts link dari iframe jika ada
-      iframeDoc.querySelectorAll('link[rel="stylesheet"]').forEach(lk => {
-        const href = lk.getAttribute('href');
-        if (!href) return;
-        const copyLk = document.createElement('link');
-        copyLk.rel = 'stylesheet';
-        copyLk.href = href;
-        copyLk.setAttribute('data-ct-print-temp', '1');
-        document.head.appendChild(copyLk);
-      });
+      if (activeBlobPrintUrl) {
+        try { URL.revokeObjectURL(activeBlobPrintUrl); } catch (_) {}
+        activeBlobPrintUrl = null;
+      }
+      const blob = new Blob([blobHtml], { type: 'text/html;charset=utf-8' });
+      const blobUrl = URL.createObjectURL(blob);
+      activeBlobPrintUrl = blobUrl;
 
-      // 2. Salin seluruh <style> dari iframe langsung (tanpa atribut media="print" yang kadang
-      //    terlambat dibaca oleh Android WebView/Chrome Print Spooler saat window.print dipanggil)
-      let combinedIframeCss = '';
-      iframeDoc.querySelectorAll('style').forEach(st => {
-        if (!st.textContent) return;
-        combinedIframeCss += '\n' + st.textContent;
-      });
-      if (combinedIframeCss) {
-        const copySt = document.createElement('style');
-        copySt.setAttribute('data-ct-print-temp', '1');
-        copySt.textContent = combinedIframeCss;
-        document.head.appendChild(copySt);
+      const win = window.open(blobUrl, '_blank');
+      if (!win) {
+        // Fallback jika pop-up diblokir browser: arahkan lewat elemen <a> sementara
+        const a = document.createElement('a');
+        a.href = blobUrl;
+        a.target = '_blank';
+        a.rel = 'noopener';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        FT.toast('Membuka tab cetak dokumen bersih...');
       }
 
-      // 3. Aturan isolasi host aktif saat .ct-printing-host terpasang & di @media print
-      const masterStyle = document.createElement('style');
-      masterStyle.id = 'ct-host-print-master';
-      masterStyle.setAttribute('data-ct-print-temp', '1');
-      masterStyle.textContent = `
-        html.ct-printing-host,
-        body.ct-printing-host {
-          margin: 0 !important;
-          padding: 0 !important;
-          background: #ffffff !important;
-          color: #000000 !important;
-          overflow: visible !important;
-          height: auto !important;
-          min-height: 0 !important;
-          width: auto !important;
-          -webkit-print-color-adjust: exact !important;
-          print-color-adjust: exact !important;
+      // Revoke URL setelah tab baru punya waktu cukup untuk memuat seluruh konten
+      setTimeout(() => {
+        if (activeBlobPrintUrl === blobUrl) {
+          try { URL.revokeObjectURL(blobUrl); } catch (_) {}
+          activeBlobPrintUrl = null;
         }
-        body.ct-printing-host > *:not(#ct-host-print-root) {
-          display: none !important;
-        }
-        body.ct-printing-host > #ct-host-print-root {
-          display: block !important;
-          position: static !important;
-          margin: 0 !important;
-          padding: 0 !important;
-          background: #ffffff !important;
-          color: #000000 !important;
-          width: auto !important;
-          visibility: visible !important;
-        }
-        #ct-host-print-root img {
-          max-width: none;
-        }
-        #ct-host-print-root section.docx,
-        #ct-host-print-root section.docx p,
-        #ct-host-print-root section.docx span,
-        #ct-host-print-root section.docx div,
-        #ct-host-print-root section.docx td,
-        #ct-host-print-root section.docx th {
-          letter-spacing: 0px !important;
-          word-spacing: normal !important;
-          font-variant-ligatures: none;
-          font-kerning: normal;
-          text-rendering: geometricPrecision;
-        }
-        #ct-host-print-root section.docx p {
-          text-justify: inter-word;
-          overflow-wrap: break-word;
-          word-break: normal;
-        }
-        @media print {
-          html, body {
-            margin: 0 !important;
-            padding: 0 !important;
-            background: #ffffff !important;
-            color: #000000 !important;
-            overflow: visible !important;
-            height: auto !important;
-            min-height: 0 !important;
-            -webkit-print-color-adjust: exact !important;
-            print-color-adjust: exact !important;
-          }
-          body > *:not(#ct-host-print-root) {
-            display: none !important;
-          }
-          #ct-host-print-root {
-            display: block !important;
-            position: static !important;
-            margin: 0 !important;
-            padding: 0 !important;
-            background: #ffffff !important;
-            color: #000000 !important;
-            width: auto !important;
-            visibility: visible !important;
-          }
-        }
-      `;
-      document.head.appendChild(masterStyle);
-
-      // 4. Kloning konten halaman hasil render ke wadah cetak tanpa inline display:none
-      const printRoot = document.createElement('div');
-      printRoot.id = 'ct-host-print-root';
-      const sourceNode =
-        iframeDoc.getElementById('docx-mount') ||
-        iframeDoc.getElementById('pptx-doc') ||
-        iframeDoc.body;
-      const cloned = sourceNode.cloneNode(true);
-      cloned.querySelectorAll('script').forEach(s => s.remove());
-      printRoot.appendChild(cloned);
-      document.body.appendChild(printRoot);
-
-      // Aktifkan mode cetak host & paksa reflow sinkron sebelum dialog cetak Android terbuka
-      document.documentElement.classList.add('ct-printing-host');
-      document.body.classList.add('ct-printing-host');
-      void printRoot.offsetHeight;
-
-      document.title = baseName || 'dokumen';
-      window.addEventListener('afterprint', cleanup, { once: true });
-      safetyTimer = setTimeout(cleanup, 120000);
-
-      // Panggil window.print() secara sinkron agar tetap membawa token gestur sentuhan di HP
-      window.print();
+      }, 120000);
     } catch (err) {
-      cleanup();
       console.error(err);
-      FT.toast('Browser HP menolak dialog cetak otomatis. Coba ketuk tombol Cetak sekali lagi.');
+      FT.toast('Gagal membuka tab cetak dokumen: ' + err.message);
     }
   }
 
@@ -4091,7 +4143,7 @@ ${fontLinksHtml}
 
     // Di HP / tablet / PWA mobile, selalu gunakan cetak jendela utama agar tombol tidak macet
     if (isMobileDevice()) {
-      printViaHostWindow(iframe, baseName);
+      printViaBlobTab(iframe, baseName);
       return;
     }
 
@@ -4126,7 +4178,7 @@ ${fontLinksHtml}
     } catch (err) {
       restoreTitle();
       console.warn('[Convertools7] Fallback cetak vektor ke jendela utama:', err);
-      printViaHostWindow(iframe, baseName);
+      printViaBlobTab(iframe, baseName);
     }
   }
   
