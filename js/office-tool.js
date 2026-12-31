@@ -48,6 +48,112 @@
     return zip;
   }
 
+  // Helper stabilitas UI: cegah proses stuck di HP/mode offline/iframe sandbox
+  function yieldUI(ms = 0) {
+    return new Promise(resolve => setTimeout(resolve, ms));
+  }
+
+  function withTimeout(promise, ms, errCode = 'TIMEOUT') {
+    let timer = null;
+    const timeoutPromise = new Promise((_, reject) => {
+      timer = setTimeout(() => reject(new Error(errCode)), ms);
+    });
+    return Promise.race([
+      Promise.resolve(promise).finally(() => { if (timer) clearTimeout(timer); }),
+      timeoutPromise
+    ]);
+  }
+
+  function waitNextPaint(maxWaitMs = 120) {
+    return new Promise(resolve => {
+      let done = false;
+      const finish = () => { if (!done) { done = true; resolve(); } };
+      const timer = setTimeout(finish, maxWaitMs);
+      if (typeof window.requestAnimationFrame === 'function') {
+        window.requestAnimationFrame(() => {
+          clearTimeout(timer);
+          finish();
+        });
+      }
+    });
+  }
+
+  const officePreviewUrls = [];
+  function trackPreviewUrl(url) {
+    officePreviewUrls.push(url);
+    return url;
+  }
+  function revokeTrackedPreviewUrls(prefixUrls) {
+    while (prefixUrls.length) {
+      try { URL.revokeObjectURL(prefixUrls.pop()); } catch (_) {}
+    }
+  }
+  const docxPreviewUrls = [];
+  const pptxPreviewUrls = [];
+
+  // Helper ringkasan teks cepat dari XML dokumen Word (tanpa menunggu mammoth)
+  async function extractDocxQuickSummary(fileOrBlob, maxChars = 420) {
+    const out = { text: '', wordCount: 0, imageCount: 0, mediaThumbs: [] };
+    if (!window.JSZip) return out;
+    try {
+      const zip = await safeLoadZip(fileOrBlob);
+      const mediaNames = Object.keys(zip.files).filter(n =>
+        n.startsWith('word/media/') && !zip.files[n].dir && !n.includes('..') && /\.(jpe?g|png|webp|gif)$/i.test(n)
+      );
+      out.imageCount = mediaNames.length;
+      const docEntry = zip.file('word/document.xml');
+      if (docEntry) {
+        const xmlText = await docEntry.async('text');
+        const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
+        const tNodes = doc.getElementsByTagName('*');
+        const parts = [];
+        for (let i = 0; i < tNodes.length; i++) {
+          const ln = tNodes[i].localName;
+          if (ln === 't' && tNodes[i].textContent) parts.push(tNodes[i].textContent);
+          else if (ln === 'p' && parts.length && parts[parts.length - 1] !== '\n') parts.push('\n');
+        }
+        const joined = parts.join(' ').replace(/ \n /g, '\n').replace(/[ \t]{2,}/g, ' ').replace(/\n{3,}/g, '\n\n').trim();
+        out.wordCount = joined ? joined.split(/\s+/).filter(Boolean).length : 0;
+        out.text = joined.length > maxChars ? joined.slice(0, maxChars).trimEnd() + '…' : joined;
+      }
+      if (mediaNames.length) {
+        try {
+          const firstBlob = await zip.files[mediaNames[0]].async('blob');
+          out.mediaThumbs.push({
+            name: mediaNames[0].split('/').pop() || 'gambar',
+            blob: firstBlob
+          });
+        } catch (_) {}
+      }
+    } catch (_) {}
+    return out;
+  }
+
+  // Helper ringkasan teks slide cepat dari XML PowerPoint
+  async function extractPptxSlideTexts(zip, maxSlides = 15) {
+    const slidePaths = Object.keys(zip.files)
+      .filter(n => /^ppt\/slides\/slide\d+\.xml$/i.test(n))
+      .sort((a, b) => {
+        const na = parseInt(a.match(/slide(\d+)/i)[1], 10);
+        const nb = parseInt(b.match(/slide(\d+)/i)[1], 10);
+        return na - nb;
+      });
+    const parser = new DOMParser();
+    const lines = [];
+    const limit = Math.min(slidePaths.length, maxSlides);
+    for (let i = 0; i < limit; i++) {
+      const xmlText = await zip.files[slidePaths[i]].async('text');
+      const doc = parser.parseFromString(xmlText, 'application/xml');
+      const textNodes = Array.from(doc.getElementsByTagName('a:t')).map(el => el.textContent).filter(Boolean);
+      const slideText = textNodes.join(' ').replace(/\s+/g, ' ').trim();
+      lines.push(`=== SLIDE ${i + 1} ===\n${slideText || '(Slide tanpa teks / berisi gambar)'}`);
+    }
+    if (slidePaths.length > limit) {
+      lines.push(`… + ${slidePaths.length - limit} slide lainnya`);
+    }
+    return { totalSlides: slidePaths.length, text: lines.join('\n\n') };
+  }
+
   // Helper: Kompres semua gambar di dalam arsip Office (word/media/ atau ppt/media/)
   async function compressOfficeMedia(file, mediaPrefix, quality, maxWidth, onProgress) {
     if (!window.JSZip) throw new Error('JSZip belum termuat.');
@@ -62,6 +168,8 @@
     );
 
     let compressedCount = 0;
+    const mediaSamples = [];
+    const MAX_MEDIA_SAMPLES = 8;
     for (let i = 0; i < mediaFiles.length; i++) {
       const path = mediaFiles[i];
       onProgress(15 + (i / Math.max(1, mediaFiles.length)) * 70, `Mengompres media ${i + 1} dari ${mediaFiles.length}...`);
@@ -90,9 +198,29 @@
 
         // Untuk PNG besar tanpa resize, jika tetap lebih besar kita pakai JPEG hanya jika bukan PNG (jaga ekstensi agar relasi XML Office 100% aman)
         const newBlob = await new Promise(res => c.toBlob(res, mime, quality));
+        c.width = 0;
+        c.height = 0;
+        if (typeof bmp.close === 'function') bmp.close();
         if (newBlob && newBlob.size < origData.size) {
           zip.file(path, newBlob);
           compressedCount++;
+          if (mediaSamples.length < MAX_MEDIA_SAMPLES) {
+            mediaSamples.push({
+              name: path.split('/').pop() || `media_${i + 1}`,
+              origSize: origData.size,
+              newSize: newBlob.size,
+              blob: newBlob,
+              compressed: true
+            });
+          }
+        } else if (mediaSamples.length < MAX_MEDIA_SAMPLES) {
+          mediaSamples.push({
+            name: path.split('/').pop() || `media_${i + 1}`,
+            origSize: origData.size,
+            newSize: origData.size,
+            blob: origData,
+            compressed: false
+          });
         }
       } catch (e) {
         // Lewati jika gambar tidak didukung Canvas (misal EMF/WMF)
@@ -105,7 +233,7 @@
       compression: 'DEFLATE',
       compressionOptions: { level: 9 }
     });
-    return { blob: outBlob, totalMedia: mediaFiles.length, compressedCount };
+    return { blob: outBlob, totalMedia: mediaFiles.length, compressedCount, mediaSamples };
   }
 
   // Helper: Gabungkan beberapa file .docx secara lokal (mempertahankan teks, tabel, gambar, & hyperlink)
@@ -1917,20 +2045,22 @@
 
   function nodeHasVisibleXmlContent(node) {
     if (!node || node.nodeType !== 1) return false;
-    const ln = node.localName;
-    if (ln === 'tbl' || ln === 'drawing' || ln === 'pict' || ln === 'object' || ln === 'sym' ||
-        ln === 'footnoteReference' || ln === 'endnoteReference') {
-      return true;
-    }
-    if (ln === 't') return (node.textContent || '').trim().length > 0;
-    const all = node.getElementsByTagName('*');
-    for (let i = 0; i < all.length; i++) {
-      const cLn = all[i].localName;
-      if (cLn === 'drawing' || cLn === 'pict' || cLn === 'object' || cLn === 'sym' ||
-          cLn === 'footnoteReference' || cLn === 'endnoteReference' || cLn === 'tbl') {
+    const stack = [node];
+    while (stack.length) {
+      const cur = stack.pop();
+      const ln = cur.localName;
+      if (ln === 'tbl' || ln === 'drawing' || ln === 'pict' || ln === 'object' || ln === 'sym' ||
+          ln === 'footnoteReference' || ln === 'endnoteReference') {
         return true;
       }
-      if (cLn === 't' && (all[i].textContent || '').trim().length > 0) return true;
+      if (ln === 't') {
+        if ((cur.textContent || '').trim().length > 0) return true;
+        continue;
+      }
+      if (ln === 'pPr' || ln === 'rPr') continue;
+      for (let i = cur.children.length - 1; i >= 0; i--) {
+        stack.push(cur.children[i]);
+      }
     }
     return false;
   }
@@ -1997,7 +2127,9 @@
     if (overrideToFalse) {
       const pbb = doc.createElementNS(W_NS, 'w:pageBreakBefore');
       pbb.setAttributeNS(W_NS, 'w:val', '0');
-      clone.appendChild(pbb);
+      const rPrChild = getXmlChild(clone, 'rPr');
+      if (rPrChild) clone.insertBefore(pbb, rPrChild);
+      else clone.appendChild(pbb);
     }
     if (zeroFirstLine) {
       const ind = getXmlChild(clone, 'ind');
@@ -2072,11 +2204,20 @@
       let modified = false;
 
       // 2. Lepas pembungkus <w:sdt> tingkat body jika di dalamnya ada paragraf dengan pemisah halaman
+      const hasAncestorLocal = (node, localName, stopAt) => {
+        let cur = node.parentNode;
+        while (cur && cur !== stopAt) {
+          if (cur.nodeType === 1 && cur.localName === localName) return true;
+          cur = cur.parentNode;
+        }
+        return false;
+      };
+
       const containsPageBreak = (root) => {
         const nodes = root.getElementsByTagName('*');
         for (let i = 0; i < nodes.length; i++) {
           const el = nodes[i];
-          if (el.localName === 'tbl') continue;
+          if (el.localName === 'tbl' || hasAncestorLocal(el, 'tbl', root)) continue;
           if (isXmlPageBreakNode(el, W_NS)) return true;
           if (el.localName === 'pageBreakBefore' && parseBoolAttr(getWAttr(el, 'val', W_NS)) !== false) return true;
         }
@@ -2109,7 +2250,9 @@
       const outNodes = [];
       let sawBreak = true; // Cegah halaman kosong di awal dokumen
 
+      let normStep = 0;
       for (const child of origChildren) {
+        if (++normStep % 150 === 0) await yieldUI(0);
         if (child.nodeType !== 1) {
           outNodes.push(child);
           continue;
@@ -2305,7 +2448,7 @@
       const nextBuf = await zip.generateAsync({ type: 'arraybuffer', compression: 'STORE' });
       return { buffer: nextBuf, stats };
     } catch (e) {
-      console.warn('[Convertools DOCX v7] Pra-proses page break dilewati:', e);
+      console.warn('[Convertools DOCX v8] Pra-proses page break dilewati:', e);
       return { buffer: arrayBuffer, stats };
     }
   }
@@ -2337,6 +2480,49 @@
     const sections = Array.from(iframeDoc.querySelectorAll('section.docx'));
     let splitCount = 0;
 
+    // Cek dulu apakah ada aturan CSS page-break di stylesheet dokumen agar tidak memanggil getComputedStyle ribuan kali
+    let cssHasBreakRule = false;
+    const styleEls = iframeDoc.querySelectorAll('style');
+    for (let s = 0; s < styleEls.length; s++) {
+      const txt = styleEls[s].textContent || '';
+      if (/(page-)?break-(before|after)\s*:\s*(page|always|left|right|recto|verso)/i.test(txt)) {
+        cssHasBreakRule = true;
+        break;
+      }
+    }
+
+    const inlineHasBreak = (el) => {
+      if (!el || el.nodeType !== 1) return false;
+      const raw = el.getAttribute && el.getAttribute('style');
+      if (raw && /(page-)?break-(before|after)/i.test(raw)) return true;
+      if (el.classList && el.classList.contains('docx-page-break')) return true;
+      return false;
+    };
+
+    const elementHasBreakBefore = (el) => {
+      if (!el || el.nodeType !== 1) return false;
+      if (isBreakBeforeValue(el.style.breakBefore) || isBreakBeforeValue(el.style.pageBreakBefore)) return true;
+      if (!cssHasBreakRule && !inlineHasBreak(el)) return false;
+      try {
+        const cs = iframeWin.getComputedStyle(el);
+        return isBreakBeforeValue(cs.breakBefore) || isBreakBeforeValue(cs.pageBreakBefore);
+      } catch (_) {
+        return false;
+      }
+    };
+
+    const elementHasBreakAfter = (el) => {
+      if (!el || el.nodeType !== 1) return false;
+      if (isBreakBeforeValue(el.style.breakAfter) || isBreakBeforeValue(el.style.pageBreakAfter)) return true;
+      if (!cssHasBreakRule && !inlineHasBreak(el)) return false;
+      try {
+        const cs = iframeWin.getComputedStyle(el);
+        return isBreakBeforeValue(cs.breakAfter) || isBreakBeforeValue(cs.pageBreakAfter);
+      } catch (_) {
+        return false;
+      }
+    };
+
     sections.forEach(sec => {
       const article = sec.querySelector('article');
       if (!article) return;
@@ -2354,54 +2540,38 @@
         cur = [];
       };
 
-      const elementHasBreakBefore = (el) => {
-        const cs = iframeWin.getComputedStyle(el);
-        return isBreakBeforeValue(el.style.breakBefore) ||
-          isBreakBeforeValue(el.style.pageBreakBefore) ||
-          isBreakBeforeValue(cs.breakBefore) ||
-          isBreakBeforeValue(cs.pageBreakBefore);
-      };
-
-      const elementHasBreakAfter = (el) => {
-        const cs = iframeWin.getComputedStyle(el);
-        return isBreakBeforeValue(el.style.breakAfter) ||
-          isBreakBeforeValue(el.style.pageBreakAfter) ||
-          isBreakBeforeValue(cs.breakAfter) ||
-          isBreakBeforeValue(cs.pageBreakAfter);
-      };
-
       for (const ch of children) {
         const tag = (ch.tagName || '').toLowerCase();
+        const hasBb = elementHasBreakBefore(ch);
+        const hasBa = elementHasBreakAfter(ch);
         const isBreakOnlyEl = (tag === 'br' || tag === 'hr' || (ch.classList && ch.classList.contains('docx-page-break'))) &&
           !hasDomVisibleContent(ch);
 
-        if (elementHasBreakBefore(ch) || (isBreakOnlyEl && (elementHasBreakBefore(ch) || elementHasBreakAfter(ch)))) {
+        if (hasBb || (isBreakOnlyEl && hasBa)) {
           flushGroup();
           clearDomBreakStyles(ch);
           if (!isBreakOnlyEl) cur.push(ch);
-          else if (elementHasBreakAfter(ch)) continue;
           continue;
         }
 
-        // Periksa <br> pemisah halaman yang bersarang di dalam paragraf langsung
+        // Periksa <br> pemisah halaman bersarang hanya bila ada style break/kelas
         if (tag === 'p' || tag === 'div') {
-          const innerBr = Array.from(ch.querySelectorAll('br')).find(b =>
-            elementHasBreakBefore(b) || elementHasBreakAfter(b)
-          );
+          const brCandidates = cssHasBreakRule
+            ? Array.from(ch.querySelectorAll('br'))
+            : Array.from(ch.querySelectorAll('br[style*="break"]'));
+          const innerBr = brCandidates.find(b => elementHasBreakBefore(b) || elementHasBreakAfter(b));
           if (innerBr && !ch.closest('table')) {
             const beforeHas = (() => {
               const range = iframeDoc.createRange();
               range.setStart(ch, 0);
               range.setEndBefore(innerBr);
-              const frag = range.cloneContents();
-              return Array.from(frag.childNodes).some(hasDomVisibleContent);
+              return Array.from(range.cloneContents().childNodes).some(hasDomVisibleContent);
             })();
             const afterHas = (() => {
               const range = iframeDoc.createRange();
               range.setStartAfter(innerBr);
               range.setEnd(ch, ch.childNodes.length);
-              const frag = range.cloneContents();
-              return Array.from(frag.childNodes).some(hasDomVisibleContent);
+              return Array.from(range.cloneContents().childNodes).some(hasDomVisibleContent);
             })();
 
             if (beforeHas && afterHas) {
@@ -2419,12 +2589,27 @@
               nextP.appendChild(afterFrag);
               cur.push(nextP);
               continue;
+            } else if (!beforeHas && afterHas) {
+              innerBr.remove();
+              flushGroup();
+              clearDomBreakStyles(ch);
+              cur.push(ch);
+              continue;
+            } else if (beforeHas && !afterHas) {
+              innerBr.remove();
+              cur.push(ch);
+              flushGroup();
+              continue;
+            } else {
+              innerBr.remove();
+              flushGroup();
+              continue;
             }
           }
         }
 
         cur.push(ch);
-        if (elementHasBreakAfter(ch)) {
+        if (hasBa) {
           clearDomBreakStyles(ch);
           flushGroup();
         }
@@ -2467,6 +2652,159 @@
     docxPreview.style.scrollSnapType = '';
   }
 
+  function applyDocxCardPreviewStyle() {
+    if (!docxPreview) return;
+    docxPreview.style.maxHeight = '520px';
+    docxPreview.style.padding = '12px';
+    docxPreview.style.whiteSpace = 'normal';
+    docxPreview.style.overflowY = 'auto';
+    docxPreview.style.scrollSnapType = 'none';
+  }
+
+  async function renderLazyDocxVisualPreview(docxBlob, baseName, triggerBtn, mountTarget) {
+    if (!window.docx || !window.html2canvas) {
+      FT.toast('Library pratinjau visual Word belum termuat.');
+      return;
+    }
+    triggerBtn.disabled = true;
+    const origLabel = triggerBtn.textContent;
+    triggerBtn.textContent = 'Memuat pratinjau halaman...';
+    let tempIframe = null;
+    try {
+      const fakeFile = new File([docxBlob], `${baseName}.docx`, {
+        type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+      });
+      const rendered = await renderDocxToIsolatedIframe(fakeFile, baseName, (_, txt) => {
+        triggerBtn.textContent = txt;
+      });
+      tempIframe = rendered.iframe;
+      const mobile = isMobileDevice();
+      const maxPrev = mobile ? 3 : 5;
+      const count = Math.min(rendered.pageEls.length, maxPrev);
+
+      mountTarget.innerHTML = '';
+      for (let i = 0; i < count; i++) {
+        triggerBtn.textContent = `Merender pratinjau ${i + 1}/${count}...`;
+        const el = rendered.pageEls[i];
+        const rect = el.getBoundingClientRect();
+        const capW = Math.ceil(Math.max(el.offsetWidth, rect.width, 200));
+        const capH = Math.ceil(Math.max(el.offsetHeight, el.scrollHeight, rect.height, 200));
+        const scale = Math.max(0.7, Math.min(1.15, Math.sqrt(2500000 / Math.max(1, capW * capH))));
+        const canvas = await window.html2canvas(el, {
+          scale,
+          useCORS: true,
+          allowTaint: false,
+          backgroundColor: '#ffffff',
+          imageTimeout: 2500,
+          logging: false,
+          x: 0,
+          y: 0,
+          scrollX: 0,
+          scrollY: 0,
+          width: capW,
+          height: capH,
+          onclone: (clonedDoc) => {
+            clonedDoc.querySelectorAll('section.docx').forEach((sec, idx) => {
+              if (idx !== i) sec.style.display = 'none';
+              else {
+                sec.style.margin = '0';
+                sec.style.boxShadow = 'none';
+              }
+            });
+          }
+        });
+        const img = document.createElement('img');
+        img.src = canvas.toDataURL('image/jpeg', 0.78);
+        img.alt = `Pratinjau halaman ${i + 1}`;
+        img.style.cssText = 'width:100%;height:auto;display:block;margin:0 auto 10px;border:1px solid #cbd5e1;border-radius:6px;background:#fff;box-sizing:border-box;';
+        mountTarget.appendChild(img);
+        canvas.width = 0;
+        canvas.height = 0;
+        await yieldUI(16);
+      }
+      if (rendered.pageEls.length > count) {
+        const more = document.createElement('p');
+        more.style.cssText = 'text-align:center;font-size:0.78rem;color:var(--text-muted);margin:0.25rem 0 0;';
+        more.textContent = `+ ${rendered.pageEls.length - count} halaman lainnya tersedia di file unduhan.`;
+        mountTarget.appendChild(more);
+      }
+      triggerBtn.textContent = 'Pratinjau Halaman Dimuat';
+    } catch (err) {
+      console.warn('[Convertools DOCX v8] Pratinjau visual gagal:', err);
+      FT.toast('Pratinjau visual gagal: ' + err.message);
+      triggerBtn.disabled = false;
+      triggerBtn.textContent = origLabel;
+    } finally {
+      if (tempIframe) tempIframe.remove();
+    }
+  }
+
+  function renderDocxMediaPreviewCard(titleText, subtitleText, mediaSamples, snippetText, lazyBlob, baseName) {
+    revokeTrackedPreviewUrls(docxPreviewUrls);
+    docxPreview.innerHTML = '';
+
+    const wrap = document.createElement('div');
+    wrap.style.cssText = 'display:flex;flex-direction:column;gap:0.75rem;';
+
+    const head = document.createElement('div');
+    const title = document.createElement('strong');
+    title.textContent = titleText;
+    title.style.cssText = 'display:block;font-size:0.9rem;color:var(--text);margin-bottom:0.15rem;';
+    const sub = document.createElement('span');
+    sub.textContent = subtitleText;
+    sub.style.cssText = 'display:block;font-size:0.78rem;color:var(--text-muted);';
+    head.appendChild(title);
+    head.appendChild(sub);
+    wrap.appendChild(head);
+
+    if (mediaSamples && mediaSamples.length) {
+      const grid = document.createElement('div');
+      grid.style.cssText = 'display:grid;grid-template-columns:repeat(auto-fill,minmax(92px,1fr));gap:0.5rem;';
+      mediaSamples.forEach(s => {
+        const card = document.createElement('div');
+        card.style.cssText = 'border:1px solid var(--border);border-radius:8px;overflow:hidden;background:var(--surface);';
+        const img = document.createElement('img');
+        const url = URL.createObjectURL(s.blob);
+        docxPreviewUrls.push(url);
+        img.src = url;
+        img.alt = s.name;
+        img.style.cssText = 'width:100%;height:70px;object-fit:cover;display:block;background:#fff;';
+        const meta = document.createElement('div');
+        meta.style.cssText = 'padding:0.25rem 0.35rem;font-size:0.68rem;line-height:1.25;color:var(--text-muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+        meta.textContent = s.compressed
+          ? `${FT.formatBytes(s.origSize)} → ${FT.formatBytes(s.newSize)}`
+          : s.name;
+        card.appendChild(img);
+        card.appendChild(meta);
+        grid.appendChild(card);
+      });
+      wrap.appendChild(grid);
+    }
+
+    if (snippetText) {
+      const excerpt = document.createElement('pre');
+      excerpt.style.cssText = 'margin:0;padding:0.65rem 0.75rem;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text);font-family:inherit;font-size:0.79rem;line-height:1.48;white-space:pre-wrap;word-break:break-word;max-height:130px;overflow-y:auto;';
+      excerpt.textContent = snippetText;
+      wrap.appendChild(excerpt);
+    }
+
+    if (lazyBlob) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'btn-outline btn-sm';
+      btn.style.cssText = 'width:100%;justify-content:center;';
+      btn.textContent = 'Lihat Pratinjau Halaman (Visual)';
+      const mount = document.createElement('div');
+      btn.addEventListener('click', () => renderLazyDocxVisualPreview(lazyBlob, baseName, btn, mount));
+      wrap.appendChild(btn);
+      wrap.appendChild(mount);
+    }
+
+    docxPreview.appendChild(wrap);
+    applyDocxCardPreviewStyle();
+    docxPreview.classList.remove('hidden');
+  }
+
   function applyDocxPreviewBoxStyle(paper, mobile) {
     if (!docxPreview) return;
     const isLand = paper.wPt > paper.hPt + 20;
@@ -2495,7 +2833,9 @@
       throw new Error(`Ukuran file melebihi batas aman (${FT.formatBytes(MAX_OFFICE_FILE_BYTES)}).`);
     }
 
-    setP(15, 'Membaca tata letak & gaya asli dokumen Word...');
+    const isOnline = typeof navigator === 'undefined' ? true : navigator.onLine !== false;
+    setP(15, 'Menyiapkan ruang render dokumen Word...');
+    await yieldUI(10);
     const arrayBuffer = await docxFile.arrayBuffer();
 
     const iframe = document.createElement('iframe');
@@ -2504,20 +2844,24 @@
     iframe.style.cssText =
       'position:fixed;left:-12000px;top:0;width:1200px;height:1800px;border:0;background:#ffffff;pointer-events:none;z-index:-1;';
 
+    const fontLinksHtml = isOnline
+      ? `  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Carlito:ital,wght@0,400;0,700;1,400;1,700&family=Arimo:ital,wght@0,400;0,700;1,400;1,700&family=Tinos:ital,wght@0,400;0,700;1,400;1,700&family=Caladea:ital,wght@0,400;0,700;1,400;1,700&display=swap" rel="stylesheet" />`
+      : '';
+
     try {
       await new Promise((resolve) => {
         let done = false;
         const finish = () => { if (!done) { done = true; resolve(); } };
         iframe.addEventListener('load', finish, { once: true });
-        setTimeout(finish, 4500);
+        setTimeout(finish, isOnline ? 2500 : 1200);
         iframe.srcdoc = `<!DOCTYPE html>
 <html>
 <head>
   <meta charset="utf-8" />
   <title>${escapeHtmlTitle(baseName)}</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com" />
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Carlito:ital,wght@0,400;0,700;1,400;1,700&family=Arimo:ital,wght@0,400;0,700;1,400;1,700&family=Tinos:ital,wght@0,400;0,700;1,400;1,700&family=Caladea:ital,wght@0,400;0,700;1,400;1,700&display=swap" rel="stylesheet" />
+${fontLinksHtml}
   <style>
     html, body {
       margin: 0;
@@ -2569,8 +2913,7 @@
         throw new Error('Gagal menyiapkan ruang render terisolasi untuk dokumen Word.');
       }
 
-      const preBreakRes = await normalizeDocxPageBreaksInBuffer(arrayBuffer);
-      await window.docx.renderAsync(preBreakRes.buffer, mount, styleHost, {
+      const renderOpts = {
         className: 'docx',
         inWrapper: true,
         ignoreWidth: false,
@@ -2585,76 +2928,155 @@
         experimental: true,
         trimXmlDeclaration: true,
         useBase64URL: true
-      });
+      };
 
-      // Baca model XML asli Word (margin, font tema/default, alignment tabel & paragraf)
-      const fmtModel = await readDocxFormattingModel(arrayBuffer);
+      setP(16, 'Merapikan pemisah halaman Word...');
+      await yieldUI(0);
+      let preBreakRes = { buffer: arrayBuffer, stats: { skipped: true } };
+      try {
+        preBreakRes = await withTimeout(normalizeDocxPageBreaksInBuffer(arrayBuffer), 8000, 'TIMEOUT_PREBREAK');
+      } catch (preErr) {
+        console.warn('[Convertools DOCX v8] Normalisasi page break dilewati:', preErr);
+        preBreakRes = { buffer: arrayBuffer, stats: { skipped: true, reason: preErr.message } };
+      }
 
-      const domSplits = splitSectionsAtDomPageBreaks(iframeDoc, iframeWin);
+      setP(18, 'Merender tata letak dokumen Word...');
+      await yieldUI(10);
+      let usedFallbackRender = false;
+      try {
+        await withTimeout(window.docx.renderAsync(preBreakRes.buffer, mount, styleHost, renderOpts), 25000, 'TIMEOUT_RENDER');
+        if (!iframeDoc.querySelectorAll('section.docx').length && preBreakRes.buffer !== arrayBuffer) {
+          throw new Error('EMPTY_SECTIONS');
+        }
+      } catch (renderErr) {
+        if (preBreakRes.buffer !== arrayBuffer) {
+          console.warn('[Convertools DOCX v8] Fallback ke buffer Word asli:', renderErr);
+          mount.innerHTML = '';
+          styleHost.innerHTML = '';
+          usedFallbackRender = true;
+          await withTimeout(window.docx.renderAsync(arrayBuffer, mount, styleHost, renderOpts), 25000, 'TIMEOUT_RENDER_FALLBACK');
+        } else {
+          throw new Error(
+            renderErr.message === 'TIMEOUT_RENDER'
+              ? 'Dokumen terlalu kompleks/lama untuk dirender di perangkat ini. Coba perkecil gambar atau bagi dokumen.'
+              : renderErr.message
+          );
+        }
+      }
+
+      setP(20, 'Membaca format & tabel asli XML...');
+      await yieldUI(0);
+      const fmtModel = await withTimeout(readDocxFormattingModel(arrayBuffer), 8000, 'TIMEOUT_XML')
+        .catch(() => ({
+          sectionMargins: [],
+          sectionSizes: [],
+          themeFonts: { major: null, minor: null },
+          docDefaultFont: null,
+          docDefaultFontSizePt: null,
+          explicitTimesNewRomanUsed: false,
+          tables: [],
+          bodyParas: []
+        }));
+
+      setP(21, 'Memeriksa pemisahan halaman...');
+      await yieldUI(0);
+      let domSplits = 0;
+      try {
+        domSplits = splitSectionsAtDomPageBreaks(iframeDoc, iframeWin);
+      } catch (splitErr) {
+        console.warn('[Convertools DOCX v8] Split DOM dilewati:', splitErr);
+      }
+
       let pageEls = Array.from(iframeDoc.querySelectorAll('section.docx'));
       if (!pageEls.length) {
         pageEls = [mount];
       }
 
-      // 1) Terapkan font & alignment asli XML dulu agar wrapping baris/tabel selesai sebelum menunggu font & hitung kop
+      setP(22, 'Menyesuaikan font & perataan tabel...');
+      await yieldUI(0);
       const fmtStats = applyDocxXmlFormatting(iframeDoc, iframeWin, pageEls, fmtModel);
 
-      // 2) Pastikan stylesheet Google Fonts selesai & paksa unduh font pengganti agar tidak jatuh ke Noto Serif
-      const gfLinks = Array.from(iframeDoc.querySelectorAll('link[rel="stylesheet"]')).filter(lk => !lk.sheet);
-      if (gfLinks.length) {
-        await Promise.race([
-          Promise.all(gfLinks.map(lk => new Promise(res => {
-            lk.addEventListener('load', res, { once: true });
-            lk.addEventListener('error', res, { once: true });
-          }))),
-          new Promise(res => setTimeout(res, 3000))
-        ]);
+      // Tunggu Google Fonts hanya saat online & dengan batas waktu ketat agar mode Offline tidak stuck
+      setP(23, 'Memuat font & gambar dokumen...');
+      await yieldUI(0);
+      if (isOnline) {
+        const gfLinks = Array.from(iframeDoc.querySelectorAll('link[rel="stylesheet"]')).filter(lk => !lk.sheet);
+        if (gfLinks.length) {
+          await Promise.race([
+            Promise.all(gfLinks.map(lk => new Promise(res => {
+              lk.addEventListener('load', res, { once: true });
+              lk.addEventListener('error', res, { once: true });
+            }))),
+            yieldUI(2000)
+          ]);
+        }
+
+        try {
+          if (iframeDoc.fonts && iframeDoc.fonts.load) {
+            const fontLoads = [
+              iframeDoc.fonts.load('400 12pt Tinos'),
+              iframeDoc.fonts.load('700 12pt Tinos'),
+              iframeDoc.fonts.load('italic 400 12pt Tinos'),
+              iframeDoc.fonts.load('italic 700 12pt Tinos'),
+              iframeDoc.fonts.load('400 12pt Carlito'),
+              iframeDoc.fonts.load('700 12pt Carlito'),
+              iframeDoc.fonts.load('400 12pt Arimo'),
+              iframeDoc.fonts.load('700 12pt Arimo'),
+              iframeDoc.fonts.load('400 12pt Caladea'),
+              iframeDoc.fonts.load('700 12pt Caladea')
+            ];
+            await Promise.race([
+              Promise.allSettled(fontLoads).then(() => iframeDoc.fonts.ready),
+              yieldUI(3000)
+            ]);
+          } else if (iframeDoc.fonts && iframeDoc.fonts.ready) {
+            await Promise.race([iframeDoc.fonts.ready, yieldUI(3000)]);
+          }
+        } catch (_) {}
       }
 
-      if (iframeDoc.fonts && iframeDoc.fonts.load) {
-        const fontLoads = [
-          iframeDoc.fonts.load('400 12pt Tinos'),
-          iframeDoc.fonts.load('700 12pt Tinos'),
-          iframeDoc.fonts.load('italic 400 12pt Tinos'),
-          iframeDoc.fonts.load('italic 700 12pt Tinos'),
-          iframeDoc.fonts.load('400 12pt Carlito'),
-          iframeDoc.fonts.load('700 12pt Carlito'),
-          iframeDoc.fonts.load('400 12pt Arimo'),
-          iframeDoc.fonts.load('700 12pt Arimo'),
-          iframeDoc.fonts.load('400 12pt Caladea'),
-          iframeDoc.fonts.load('700 12pt Caladea')
-        ];
-        await Promise.race([
-          Promise.allSettled(fontLoads).then(() => iframeDoc.fonts.ready),
-          new Promise(res => setTimeout(res, 6000))
-        ]);
-      } else if (iframeDoc.fonts && iframeDoc.fonts.ready) {
-        await Promise.race([
-          iframeDoc.fonts.ready,
-          new Promise(res => setTimeout(res, 6000))
-        ]);
+      // Deduplikasi & beri batas waktu 2,5 detik pada pemuatan gambar agar tidak hang jika ada gambar eksternal/klon header
+      const seenImgSrc = new Set();
+      const pendingImgs = [];
+      Array.from(iframeDoc.querySelectorAll('img')).forEach(img => {
+        if (img.complete) return;
+        const srcKey = img.currentSrc || img.getAttribute('src') || '';
+        if (srcKey && seenImgSrc.has(srcKey)) return;
+        if (srcKey) seenImgSrc.add(srcKey);
+        pendingImgs.push(
+          new Promise(res => {
+            let done = false;
+            const finish = () => { if (!done) { done = true; res(); } };
+            img.addEventListener('load', finish, { once: true });
+            img.addEventListener('error', finish, { once: true });
+          })
+        );
+      });
+      if (pendingImgs.length) {
+        await Promise.race([Promise.all(pendingImgs), yieldUI(2500)]);
       }
 
-      const imgs = Array.from(iframeDoc.querySelectorAll('img'));
-      await Promise.all(
-        imgs.map(img =>
-          img.complete
-            ? Promise.resolve()
-            : new Promise(res => { img.onload = res; img.onerror = res; })
-        )
-      );
+      // Pakai rAF milik window utama + fallback timer (menghindari hang iframe sandbox tanpa allow-scripts!)
+      await waitNextPaint(120);
+      await waitNextPaint(120);
 
-      await new Promise(res =>
-        iframeWin.requestAnimationFrame(() => iframeWin.requestAnimationFrame(res))
-      );
-
-      // 3) Rapikan margin kop surat & batasi lebar tabel body yang melampaui margin kanan
+      setP(24, 'Merapikan kop surat & lebar tabel...');
+      await yieldUI(0);
       const kopStats = normalizeKopSuratMargins(iframeDoc, iframeWin, pageEls, fmtModel.sectionMargins);
       const tablesConstrained = constrainOverflowingTables(iframeDoc, iframeWin, pageEls);
       fmtStats.tablesConstrained = tablesConstrained;
-      console.info('[Convertools DOCX v7] Halaman:', pageEls.length, '| Break XML:', preBreakRes.stats, '| Split DOM:', domSplits, '| Format & alignment:', fmtStats, '| Kop surat:', kopStats, '| Tabel dirapikan:', tablesConstrained);
+      console.info(
+        '[Convertools DOCX v8] Halaman:', pageEls.length,
+        '| Offline:', !isOnline,
+        '| Fallback render:', usedFallbackRender,
+        '| Break XML:', preBreakRes.stats,
+        '| Split DOM:', domSplits,
+        '| Format & alignment:', fmtStats,
+        '| Kop surat:', kopStats,
+        '| Tabel dirapikan:', tablesConstrained
+      );
 
-      await new Promise(res => iframeWin.requestAnimationFrame(res));
+      await waitNextPaint(100);
 
       iframe.style.width = `${Math.max(1200, iframeDoc.body.scrollWidth + 160)}px`;
       iframe.style.height = `${Math.max(1800, iframeDoc.body.scrollHeight + 160)}px`;
@@ -2840,6 +3262,7 @@
   function updateDocxModeUI() {
     docxFiles = [];
     renderDocxFileList();
+    revokeTrackedPreviewUrls(docxPreviewUrls);
     resetDocxPreviewBoxStyle();
     docxResBody.classList.add('hidden');
     docxResEmpty.classList.remove('hidden');
@@ -2966,6 +3389,69 @@
       if (docxMode === 'merge') {
         const totalOrig = docxFiles.reduce((sum, f) => sum + f.size, 0);
         const mergedBlob = await mergeDocxFiles(docxFiles, docxPageBreakCheck.checked, setP);
+        setP(94, 'Menyiapkan pratinjau dokumen gabungan...');
+        revokeTrackedPreviewUrls(docxPreviewUrls);
+        docxPreview.innerHTML = '';
+
+        const wrap = document.createElement('div');
+        wrap.style.cssText = 'display:flex;flex-direction:column;gap:0.65rem;';
+        const heading = document.createElement('strong');
+        heading.textContent = `Urutan Gabungan (${docxFiles.length} dokumen${docxPageBreakCheck.checked ? ' • Page Break aktif' : ''})`;
+        heading.style.cssText = 'font-size:0.88rem;color:var(--text);';
+        wrap.appendChild(heading);
+
+        for (let i = 0; i < docxFiles.length; i++) {
+          const f = docxFiles[i];
+          const sumInfo = await extractDocxQuickSummary(f, 160);
+          const item = document.createElement('div');
+          item.style.cssText = 'display:flex;gap:0.6rem;align-items:flex-start;padding:0.6rem 0.7rem;border:1px solid var(--border);border-radius:8px;background:var(--surface);';
+          const num = document.createElement('span');
+          num.className = 'file-order-badge';
+          num.textContent = String(i + 1);
+          const body = document.createElement('div');
+          body.style.cssText = 'min-width:0;flex:1;';
+          const nm = document.createElement('div');
+          nm.textContent = f.name;
+          nm.style.cssText = 'font-weight:600;font-size:0.82rem;color:var(--text);word-break:break-word;';
+          const meta = document.createElement('div');
+          meta.textContent = `${FT.formatBytes(f.size)} • ~${sumInfo.wordCount.toLocaleString('id-ID')} kata${sumInfo.imageCount ? ` • ${sumInfo.imageCount} gambar` : ''}`;
+          meta.style.cssText = 'font-size:0.73rem;color:var(--text-muted);margin-top:0.1rem;';
+          body.appendChild(nm);
+          body.appendChild(meta);
+          if (sumInfo.text) {
+            const snip = document.createElement('div');
+            snip.textContent = sumInfo.text;
+            snip.style.cssText = 'font-size:0.75rem;color:var(--text-muted);margin-top:0.25rem;line-height:1.4;white-space:pre-wrap;word-break:break-word;';
+            body.appendChild(snip);
+          }
+          item.appendChild(num);
+          item.appendChild(body);
+          if (sumInfo.mediaThumbs.length) {
+            const th = document.createElement('img');
+            const u = URL.createObjectURL(sumInfo.mediaThumbs[0].blob);
+            docxPreviewUrls.push(u);
+            th.src = u;
+            th.alt = f.name;
+            th.style.cssText = 'width:46px;height:46px;object-fit:cover;border-radius:6px;border:1px solid var(--border);flex-shrink:0;background:#fff;';
+            item.appendChild(th);
+          }
+          wrap.appendChild(item);
+        }
+
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'btn-outline btn-sm';
+        btn.style.cssText = 'width:100%;justify-content:center;';
+        btn.textContent = 'Lihat Pratinjau Halaman Gabungan (Visual)';
+        const mount = document.createElement('div');
+        btn.addEventListener('click', () => renderLazyDocxVisualPreview(mergedBlob, 'gabungan', btn, mount));
+        wrap.appendChild(btn);
+        wrap.appendChild(mount);
+
+        docxPreview.appendChild(wrap);
+        applyDocxCardPreviewStyle();
+        docxPreview.classList.remove('hidden');
+
         showDocxResult(mergedBlob, totalOrig, 'gabungan.docx', `${docxFiles.length} dokumen digabung`);
         docxBanner.innerHTML = `&#10004; ${docxFiles.length} file Word berhasil digabungkan!`;
       } else {
@@ -2974,6 +3460,16 @@
         if (docxMode === 'compress') {
           const q = parseInt(docxQSlider.value, 10) / 100;
           const res = await compressOfficeMedia(docxFile, 'word/media/', q, docxMaxW, setP);
+          setP(95, 'Menyiapkan pratinjau hasil kompresi...');
+          const summary = await extractDocxQuickSummary(res.blob, 380);
+          renderDocxMediaPreviewCard(
+            `Pratinjau ${docxFile.name}`,
+            `~${summary.wordCount.toLocaleString('id-ID')} kata • ${res.compressedCount}/${res.totalMedia} gambar dikompres`,
+            res.mediaSamples,
+            summary.text ? `Cuplikan isi:\n${summary.text}` : '',
+            res.blob,
+            `${baseName}-compressed`
+          );
           showDocxResult(res.blob, docxFile.size, `${baseName}-compressed.docx`, `${res.compressedCount}/${res.totalMedia} gambar dikompres`);
         } else if (docxMode === 'to-pdf') {
           if (!window.docx || !window.html2canvas || !window.PDFLib) {
@@ -3081,6 +3577,7 @@
               useCORS: true,
               allowTaint: false,
               backgroundColor: '#ffffff',
+              imageTimeout: 2500,
               logging: false,
               x: 0,
               y: 0,
@@ -3147,7 +3644,7 @@
             // Bebaskan buffer RAM kanvas di HP & beri napas event loop
             canvas.width = 0;
             canvas.height = 0;
-            await new Promise(r => setTimeout(r, 0));
+            await yieldUI(mobile ? 16 : 0);
           }
 
           if (totalOutPages > previewCount) {
@@ -3271,6 +3768,13 @@
       pptxOptComp.classList.toggle('hidden', pptxMode !== 'compress');
       pptxOptImg.classList.toggle('hidden', pptxMode !== 'extract-img');
       pptxOptTxt.classList.toggle('hidden', pptxMode !== 'extract-txt');
+      revokeTrackedPreviewUrls(pptxPreviewUrls);
+      pptxGallery.innerHTML = '';
+      pptxGallery.classList.add('hidden');
+      pptxTextPrev.textContent = '';
+      pptxTextPrev.classList.add('hidden');
+      pptxResBody.classList.add('hidden');
+      pptxResEmpty.classList.remove('hidden');
       pptxBtnLabel.textContent =
         pptxMode === 'compress' ? 'Kompres PPTX' :
         pptxMode === 'extract-img' ? 'Ekstrak Semua Gambar' : 'Ekstrak Teks Slide';
@@ -3303,6 +3807,7 @@
   pptxBtn.addEventListener('click', async () => {
     if (!pptxFile) return;
     pptxBtn.disabled = true;
+    revokeTrackedPreviewUrls(pptxPreviewUrls);
     pptxGallery.classList.add('hidden');
     pptxGallery.innerHTML = '';
     pptxTextPrev.classList.add('hidden');
@@ -3316,8 +3821,36 @@
     try {
       const baseName = pptxFile.name.replace(/\.pptx$/i, '');
       if (pptxMode === 'compress') {
+        revokeTrackedPreviewUrls(pptxPreviewUrls);
         const q = parseInt(pptxQSlider.value, 10) / 100;
         const res = await compressOfficeMedia(pptxFile, 'ppt/media/', q, pptxMaxW, setP);
+        setP(95, 'Menyiapkan pratinjau slide & media...');
+        if (res.mediaSamples && res.mediaSamples.length) {
+          pptxGallery.classList.remove('hidden');
+          res.mediaSamples.forEach(s => {
+            const url = URL.createObjectURL(s.blob);
+            pptxPreviewUrls.push(url);
+            const item = document.createElement('div');
+            item.className = 'gallery-item';
+            const img = document.createElement('img');
+            img.src = url;
+            img.alt = s.name;
+            const cap = document.createElement('span');
+            cap.style.cssText = 'display:block;font-size:0.7rem;color:var(--text-muted);padding:0.25rem;text-align:center;word-break:break-word;';
+            cap.textContent = s.compressed
+              ? `${FT.formatBytes(s.origSize)} → ${FT.formatBytes(s.newSize)}`
+              : s.name;
+            item.appendChild(img);
+            item.appendChild(cap);
+            pptxGallery.appendChild(item);
+          });
+        }
+        try {
+          const outZip = await safeLoadZip(res.blob);
+          const slideInfo = await extractPptxSlideTexts(outZip, 15);
+          pptxTextPrev.textContent = `Pratinjau Teks Slide (${slideInfo.totalSlides} slide):\n\n${slideInfo.text}`;
+          pptxTextPrev.classList.remove('hidden');
+        } catch (_) {}
         showPptxResult(res.blob, pptxFile.size, `${baseName}-compressed.pptx`, `${res.compressedCount}/${res.totalMedia} media dikompres`);
       } else if (pptxMode === 'extract-img') {
         setP(20, 'Mencari gambar di dalam slide...');
@@ -3350,6 +3883,7 @@
           usedNames.add(fname.toLowerCase());
           outZip.file(fname, blob);
           const url = URL.createObjectURL(blob);
+          pptxPreviewUrls.push(url);
           const item = document.createElement('div');
           item.className = 'gallery-item';
           const img = document.createElement('img');
