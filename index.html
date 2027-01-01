@@ -990,7 +990,33 @@
       </div>
     </div>
   </div>
+  
+<!-- AI Mode First-Run Setup Modal -->
+  <div id="ai-setup-modal" class="exit-modal hidden" role="dialog" aria-modal="true" aria-labelledby="ai-setup-title">
+    <div class="exit-modal-backdrop" id="ai-setup-backdrop"></div>
+    <div class="exit-modal-sheet">
+      <div class="exit-modal-handle" aria-hidden="true"></div>
+      <h3 id="ai-setup-title" class="exit-modal-title">Siapkan Mode AI Pasfoto (Offline)?</h3>
+      <p class="exit-modal-desc">
+        Unduh model AI penghapus background sekarang agar fitur <strong>Pasfoto</strong> langsung siap dipakai kapan saja, bahkan tanpa internet. (Disarankan memakai Wi-Fi.)
+      </p>
 
+      <div id="ai-setup-progress" class="progress-wrap hidden" style="margin-bottom:1rem;">
+        <div class="progress-bar"><div id="ai-setup-bar" class="progress-fill" style="width:0%;"></div></div>
+        <p id="ai-setup-status" class="progress-text">Menyiapkan model AI...</p>
+      </div>
+
+      <label class="toggle-item" style="margin-bottom:1rem;font-size:0.82rem;color:var(--text-muted);">
+        <input type="checkbox" id="ai-setup-dont-ask" />
+        <span>Jangan tampilkan lagi</span>
+      </label>
+
+      <div class="exit-modal-actions">
+        <button type="button" id="ai-setup-skip-btn" class="btn-outline">Nanti Saja</button>
+        <button type="button" id="ai-setup-install-btn" class="btn-primary">Unduh Sekarang</button>
+      </div>
+    </div>
+  </div>
   <!-- App Closed / Re-Entry Overlay Screen -->
   <div id="app-closed-screen" class="app-closed-screen hidden" role="dialog" aria-modal="true" aria-labelledby="app-closed-title">
     <div class="app-closed-card">
