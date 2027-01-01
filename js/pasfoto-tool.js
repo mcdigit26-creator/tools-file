@@ -556,6 +556,50 @@
     ctx.putImageData(imgData, 0, 0);
     return c;
   }
+  const isLegacyIOS = (() => {
+    const ua = navigator.userAgent || '';
+    const isIOS = /iP(hone|ad|od)/i.test(ua);
+    const m = ua.match(/OS (\d+)_/);
+    const ver = m ? parseInt(m[1], 10) : 99;
+    return isIOS && ver <= 16;
+  })();
+
+  // Perkecil dimensi foto sementara sebelum diproses AI agar RAM iPhone tidak jebol
+  async function downscaleForAI(file, maxSide = 1024) {
+    return new Promise((resolve) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        if (Math.max(w, h) <= maxSide) {
+          URL.revokeObjectURL(url);
+          resolve(file);
+          return;
+        }
+        const scale = maxSide / Math.max(w, h);
+        const tw = Math.round(w * scale);
+        const th = Math.round(h * scale);
+        const c = document.createElement('canvas');
+        c.width = tw;
+        c.height = th;
+        const ctx = c.getContext('2d');
+        ctx.drawImage(img, 0, 0, tw, th);
+        c.toBlob((blob) => {
+          // Bersihkan memori kanvas langsung
+          c.width = 0;
+          c.height = 0;
+          URL.revokeObjectURL(url);
+          resolve(blob || file);
+        }, 'image/jpeg', 0.92);
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        resolve(file);
+      };
+      img.src = url;
+    });
+  }
   async function runBgRemoval() {
     if (!currentFile || isAiRunning) return;
     isAiRunning = true;
@@ -572,9 +616,14 @@
         throw new Error('Fungsi removeBackground tidak ditemukan.');
       }
 
-      const blob = await removeBackground(currentFile, {
-        model: 'isnet_fp16',
-        output: { format: 'image/png', quality: 0.95 },
+      // Pada iOS 15/16, batasi resolusi input & pakai model quint8 (jauh lebih hemat RAM)
+      const aiInput = isLegacyIOS ? await downscaleForAI(currentFile, 896) : await downscaleForAI(currentFile, 1280);
+      const aiModel = isLegacyIOS ? 'isnet_quint8' : 'isnet_fp16';
+
+      const blob = await removeBackground(aiInput, {
+        model: aiModel,
+        device: 'cpu',
+        output: { format: 'image/png', quality: 0.92 },
         progress: (key, current, total) => {
           if (total > 0) {
             const pct = Math.round((current / total) * 100);
