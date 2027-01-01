@@ -161,7 +161,9 @@ window.FileTools = window.FileTools || {};
   let isNavigatingBack = false;
   let allowExit = false;
   let isAppClosed = false;
-
+  let guardReady = false;
+  setTimeout(() => { guardReady = true; }, 1200);
+  
   function openExitModal() {
     exitModal.classList.remove('hidden');
     document.body.style.overflow = 'hidden';
@@ -239,6 +241,9 @@ window.FileTools = window.FileTools || {};
 
   // Tangkap tombol Back / gesture swipe-back
   window.addEventListener('popstate', () => {
+    if (!guardReady) return;
+    const aiProg = document.getElementById('pf-ai-progress-wrap');
+    if (aiProg && !aiProg.classList.contains('hidden')) return;
     if (allowExit) return;
 
     // Jika sedang di layar tertutup, Back berikutnya mencoba benar-benar keluar
