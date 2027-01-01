@@ -2213,3 +2213,66 @@ body.app-closed .privacy-footer {
     gap: 0.5rem;
   }
 }
+
+/* PENGATURAN GAMBAR PASFOTO */
+.pf-adjust-box {
+  margin: 1rem 0;
+  padding: 0.9rem 1rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--surface-alt);
+}
+.pf-adjust-title {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--text);
+  margin-bottom: 0.75rem;
+}
+.pf-adjust-row {
+  display: grid;
+  grid-template-columns: 140px 1fr 48px;
+  align-items: center;
+  gap: 0.65rem;
+  margin-bottom: 0.65rem;
+}
+.pf-adjust-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.84rem;
+  color: var(--text);
+  white-space: nowrap;
+}
+.pf-adjust-icon {
+  width: 18px;
+  text-align: center;
+  font-size: 0.9rem;
+}
+.pf-adjust-badge {
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.pf-reset-adjust-btn {
+  width: 100%;
+  margin-top: 0.35rem;
+  justify-content: center;
+}
+
+@media (max-width: 580px) {
+  .pf-adjust-row {
+    grid-template-columns: 1fr 48px;
+    gap: 0.3rem 0.5rem;
+  }
+  .pf-adjust-row .range-slider {
+    grid-column: 1 / -1;
+    order: 3;
+  }
+  .pf-adjust-badge {
+    order: 2;
+  }
+}
