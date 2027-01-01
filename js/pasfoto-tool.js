@@ -734,3 +734,37 @@
   // Init default badge
   updateDimBadge();
 })();
+
+/* === AKORDION PASFOTO: DEFAULT TERBUKA DI PC, TERTUTUP DI HP === */
+(() => {
+  const desktopMQ = window.matchMedia('(min-width: 901px)');
+
+  function syncPasfotoAccordions(isDesktop) {
+    const accordions = document.querySelectorAll('#panel-image details');
+    accordions.forEach((el) => {
+      if (isDesktop) {
+        el.setAttribute('open', '');
+      } else {
+        el.removeAttribute('open');
+      }
+    });
+  }
+
+  // Terapkan saat halaman pertama kali dimuat
+  syncPasfotoAccordions(desktopMQ.matches);
+
+  // Ikuti perubahan jika ukuran jendela browser diubah antara PC <-> HP
+  if (typeof desktopMQ.addEventListener === 'function') {
+    desktopMQ.addEventListener('change', (e) => syncPasfotoAccordions(e.matches));
+  } else if (typeof desktopMQ.addListener === 'function') {
+    desktopMQ.addListener((e) => syncPasfotoAccordions(e.matches));
+  }
+
+  // Pastikan tetap tersinkron saat berpindah sub-mode ke Pasfoto
+  const submodePills = document.getElementById('img-submode-pills');
+  if (submodePills) {
+    submodePills.addEventListener('click', () => {
+      setTimeout(() => syncPasfotoAccordions(desktopMQ.matches), 0);
+    });
+  }
+})();
