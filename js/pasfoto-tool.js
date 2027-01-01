@@ -336,9 +336,9 @@
       dropEmpty.classList.add('hidden');
       dropSelected.classList.remove('hidden');
       stagePlaceholder.classList.add('hidden');
-
+      // Hapus BG AI ONNX
       removeBgBtn.disabled = false;
-      removeBgLabel.textContent = 'Hapus Background (AI ONNX)';
+      removeBgLabel.textContent = 'Hapus Background (AI)';
       generateBtn.disabled = false;
 
       zoom = 1;
