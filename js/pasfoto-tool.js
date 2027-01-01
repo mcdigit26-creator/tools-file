@@ -519,7 +519,7 @@
   }
   
 // Haluskan tepi alpha (anti-halo) pada area rambut sebelum ditempel ke background merah/biru
-  function refineCutoutEdges(imgOrCanvas, strength = 0.45) {
+  function refineCutoutEdges(imgOrCanvas, strength = 0.55) {
     const w = imgOrCanvas.width;
     const h = imgOrCanvas.height;
     const c = document.createElement('canvas');
