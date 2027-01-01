@@ -517,7 +517,45 @@
     }
     throw lastErr || new Error('Gagal memuat library AI ONNX. Pastikan koneksi internet aktif saat pertama kali.');
   }
+  
+// Haluskan tepi alpha (anti-halo) pada area rambut sebelum ditempel ke background merah/biru
+  function refineCutoutEdges(imgOrCanvas, strength = 0.45) {
+    const w = imgOrCanvas.width;
+    const h = imgOrCanvas.height;
+    const c = document.createElement('canvas');
+    c.width = w;
+    c.height = h;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(imgOrCanvas, 0, 0, w, h);
 
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const d = imgData.data;
+
+    for (let i = 0; i < d.length; i += 4) {
+      const a = d[i + 3];
+      if (a === 0 || a === 255) continue;
+
+      const norm = a / 255;
+      let adjusted = norm;
+      if (norm < 0.25) {
+        adjusted = norm * (1 - strength);
+      } else if (norm > 0.85) {
+        adjusted = Math.min(1, norm + (1 - norm) * 0.35);
+      }
+      d[i + 3] = Math.round(adjusted * 255);
+
+      // Sedikit gelapkan piksel semi-transparan agar sisa warna latar terang tidak menyala
+      if (norm < 0.65) {
+        const dim = 1 - (0.18 * strength);
+        d[i] = Math.round(d[i] * dim);
+        d[i + 1] = Math.round(d[i + 1] * dim);
+        d[i + 2] = Math.round(d[i + 2] * dim);
+      }
+    }
+
+    ctx.putImageData(imgData, 0, 0);
+    return c;
+  }
   async function runBgRemoval() {
     if (!currentFile || isAiRunning) return;
     isAiRunning = true;
@@ -553,12 +591,15 @@
       if (cutoutUrl) URL.revokeObjectURL(cutoutUrl);
       cutoutUrl = URL.createObjectURL(blob);
 
-      await new Promise((resolve, reject) => {
+      const rawCutout = await new Promise((resolve, reject) => {
         const img = new Image();
-        img.onload = () => { cutoutImg = img; resolve(); };
+        img.onload = () => resolve(img);
         img.onerror = reject;
         img.src = cutoutUrl;
       });
+
+      // Proses anti-halo sekali saja; ganti warna Merah/Biru/Putih tetap instan
+      cutoutImg = refineCutoutEdges(rawCutout, 0.45);
 
       // Jika warna masih 'original', otomatis pilih Merah agar perubahan langsung terlihat
       if (bgColor === 'original') {
