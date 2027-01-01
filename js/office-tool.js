@@ -781,9 +781,33 @@
             fixed++;
           }
         }
+        // Jaga judul subbab bernomor (mis. 2.4.2, 3.5, 3.7.2) agar tidak terpisah lintas halaman
+        const isNumberedSubheading =
+          /^\d+(?:\.\d+)+\.?(\s|$)/.test(txt) && txt.length <= 120;
+        const isBabOrSectionHeading =
+          /^(BAB\s+[0-9IVXLC]+|DAFTAR\s+(ISI|TABEL|GAMBAR|LAMPIRAN|PUSTAKA))/i.test(txt) && txt.length <= 100;
+        if (isNumberedSubheading || isBabOrSectionHeading) {
+          p.style.setProperty('break-inside', 'avoid', 'important');
+          p.style.setProperty('page-break-inside', 'avoid', 'important');
+          p.style.setProperty('break-after', 'avoid', 'important');
+          p.style.setProperty('page-break-after', 'avoid', 'important');
+          fixed++;
+        }
         // Cegah paragraf ber-bullet/numbering (1) / (2) / - terpotong di tengah baris
         p.style.setProperty('orphans', '2');
         p.style.setProperty('widows', '2');
+      });
+      // Rapikan link di dalam DAFTAR ISI agar tidak biru bergaris bawah & beri jarak tipis ke nomor halaman
+      sec.querySelectorAll('a').forEach(a => {
+        if (a.closest('header') || a.closest('footer')) return;
+        const href = a.getAttribute('href') || '';
+        const text = (a.textContent || '').replace(/\u00a0/g, ' ').trim();
+        const isTocLink = href.startsWith('#') || /\s+(?:[ivxlcdm]+|\d{1,3})$/i.test(text);
+        if (isTocLink) {
+          a.style.setProperty('color', 'inherit', 'important');
+          a.style.setProperty('text-decoration', 'none', 'important');
+          fixed++;
+        }
       });
     });
     return fixed;
@@ -982,6 +1006,10 @@
           text-justify: inter-word;
           overflow-wrap: break-word;
           word-break: normal;
+        }
+        section.docx a[href^="#"] {
+          color: inherit !important;
+          text-decoration: none !important;
         }
         section.docx:last-of-type {
           break-after: auto !important;
@@ -2497,24 +2525,32 @@
       if (secRect.width < 120) continue;
 
       // Kasus 1: Gambar inline (mengikuti alignment paragraf Word: center / right / left)
-      if (item.kind === 'inline' || item.inTextbox) {
+      const isImageOnlyParaInline = !!(pEl && normDocxText(pEl.textContent) === '');
+      const isEarlyCoverLogo = pageEls.indexOf(sec) <= 1 && isImageOnlyParaInline && !item.inTable;
+      if (item.kind === 'inline' || item.inTextbox || (isEarlyCoverLogo && item.paraAlign === 'center')) {
         if (pEl && item.paraAlign) {
           const curAlign = (iframeWin.getComputedStyle(pEl).textAlign || '').toLowerCase();
           if (curAlign !== item.paraAlign) {
             pEl.style.setProperty('text-align', item.paraAlign, 'important');
             stats.adjusted++;
           }
-          const isImageOnlyPara = normDocxText(pEl.textContent) === '';
-          if (isImageOnlyPara && (item.paraAlign === 'center' || item.paraAlign === 'right')) {
+          if (isImageOnlyParaInline && (item.paraAlign === 'center' || item.paraAlign === 'right')) {
             const curIndent = parseFloat(iframeWin.getComputedStyle(pEl).textIndent) || 0;
             if (Math.abs(curIndent) > 1) {
               pEl.style.setProperty('text-indent', '0px', 'important');
               stats.adjusted++;
             }
+            pEl.style.setProperty('margin-left', '0px', 'important');
+            pEl.style.setProperty('margin-right', '0px', 'important');
           }
-          // Jika img atau wrapper langsung di dalam <p> memakai display:block, text-align tidak memusatkannya
+          // Pastikan logo cover atau gambar display:block rata tengah berada di tengah halaman
           const elCs = iframeWin.getComputedStyle(el);
-          if (item.paraAlign === 'center' && elCs.display === 'block') {
+          if (item.paraAlign === 'center' && (elCs.display === 'block' || isEarlyCoverLogo)) {
+            el.style.setProperty('display', 'block', 'important');
+            el.style.setProperty('float', 'none', 'important');
+            el.style.setProperty('position', 'static', 'important');
+            el.style.setProperty('left', 'auto', 'important');
+            el.style.setProperty('right', 'auto', 'important');
             el.style.setProperty('margin-left', 'auto', 'important');
             el.style.setProperty('margin-right', 'auto', 'important');
             stats.adjusted++;
@@ -2566,8 +2602,9 @@
 
       const imgRect = el.getBoundingClientRect();
       let targetLeft = null;
-      if (item.alignH === 'center') {
-        targetLeft = refLeft + (refWidth - imgRect.width) / 2;
+      const isCoverCentered = pageEls.indexOf(sec) <= 1 && item.paraAlign === 'center' && !item.inTable;
+      if (item.alignH === 'center' || isCoverCentered) {
+        targetLeft = (secRect.width - imgRect.width) / 2;
       } else if (item.alignH === 'right') {
         targetLeft = refLeft + refWidth - imgRect.width;
       } else if (item.alignH === 'left') {
@@ -3690,6 +3727,10 @@ ${fontLinksHtml}
       overflow-wrap: break-word;
       word-break: normal;
     }
+    section.docx a[href^="#"] {
+      color: inherit !important;
+      text-decoration: none !important;
+    }
     section.docx table,
     section.docx thead,
     section.docx tbody,
@@ -4046,6 +4087,10 @@ ${fontLinksHtml}
       text-justify: inter-word;
       overflow-wrap: break-word;
       word-break: normal;
+    }
+    section.docx a[href^="#"] {
+      color: inherit !important;
+      text-decoration: none !important;
     }
     @media print {
       .ct-blob-toolbar {
