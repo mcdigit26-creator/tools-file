@@ -389,7 +389,7 @@ window.FileTools = window.FileTools || {};
 
     try {
       // Sesuaikan URL impor ini jika di js/pasfoto-tool.js memakai versi/CDN berbeda
-      const mod = await import('https://esm.sh/@imgly/background-removal');
+      const mod = await import('https://esm.sh/@imgly/background-removal@1.5.5');
       const preloadFn = mod.preload || (mod.default && mod.default.preload);
 
       if (typeof preloadFn === 'function') {
