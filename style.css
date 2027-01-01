@@ -2023,3 +2023,101 @@ body.app-closed .privacy-footer {
     border-radius: 11px;
   }
 }
+
+/* === SERAGAMKAN LAYOUT MODE & PROPORSI PC / HP === */
+.mode-switcher-card {
+  padding: 1rem 1.25rem;
+  margin-bottom: 1.25rem;
+}
+
+.mode-switcher-title {
+  font-size: 0.92rem;
+  margin-bottom: 0.7rem;
+}
+
+.mode-switcher-card .pill-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.mode-switcher-card .pill {
+  padding: 0.48rem 0.9rem;
+  white-space: nowrap;
+}
+
+/* Tinggi visual dropzone & empty-state seragam di semua tab */
+.dropzone {
+  min-height: 158px;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+.result-card .empty-state {
+  min-height: 220px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 2rem 1.25rem;
+}
+
+/* Desktop: jaga proporsi kolom seimbang & kartu hasil ikut terlihat saat scroll */
+@media (min-width: 901px) {
+  .workspace-grid {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.05fr);
+    gap: 1.25rem;
+    align-items: start;
+  }
+
+  .col-right .result-card {
+    position: sticky;
+    top: 76px;
+  }
+}
+
+/* Tablet & HP: semua serasi dalam 1 kolom dengan margin simetris */
+@media (max-width: 900px) {
+  .mode-switcher-card {
+    margin-bottom: 1rem;
+  }
+
+  .col-right .result-card {
+    position: static;
+  }
+}
+
+@media (max-width: 580px) {
+  .mode-switcher-card {
+    padding: 0.9rem 1rem;
+    margin-bottom: 0.95rem;
+  }
+
+  .mode-switcher-title {
+    font-size: 0.88rem;
+    margin-bottom: 0.6rem;
+  }
+
+  .mode-switcher-card .pill-group {
+    gap: 0.42rem;
+  }
+
+  .mode-switcher-card .pill {
+    flex: 1 1 auto;
+    justify-content: center;
+    text-align: center;
+    padding: 0.46rem 0.65rem;
+    font-size: 0.78rem;
+    min-height: 40px;
+  }
+
+  .dropzone {
+    min-height: 132px;
+  }
+
+  .result-card .empty-state {
+    min-height: 165px;
+    padding: 1.5rem 0.9rem;
+  }
+}
