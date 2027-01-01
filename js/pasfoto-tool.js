@@ -52,6 +52,25 @@
   const rotateZeroBtn = document.getElementById('pf-rotate-zero');
   const mirrorBtn = document.getElementById('pf-mirror-btn');
 
+  // Image Adjustment Controls
+  const brightnessSlider = document.getElementById('pf-brightness');
+  const brightnessVal = document.getElementById('pf-brightness-val');
+  const brightnessBadge = document.getElementById('pf-brightness-badge');
+
+  const contrastSlider = document.getElementById('pf-contrast');
+  const contrastVal = document.getElementById('pf-contrast-val');
+  const contrastBadge = document.getElementById('pf-contrast-badge');
+
+  const saturationSlider = document.getElementById('pf-saturation');
+  const saturationVal = document.getElementById('pf-saturation-val');
+  const saturationBadge = document.getElementById('pf-saturation-badge');
+
+  const sharpnessSlider = document.getElementById('pf-sharpness');
+  const sharpnessVal = document.getElementById('pf-sharpness-val');
+  const sharpnessBadge = document.getElementById('pf-sharpness-badge');
+
+  const resetAdjustBtn = document.getElementById('pf-reset-adjust');
+
   const undoBtn = document.getElementById('pf-undo-btn');
   const redoBtn = document.getElementById('pf-redo-btn');
   const pfSection = document.getElementById('img-sub-pasfoto');
@@ -61,8 +80,43 @@
   let historyIndex = -1;
   const MAX_HISTORY = 40;
 
+  function formatSignedPct(val, showPlusZero = false) {
+    const n = Math.round(val);
+    if (n > 0) return `+${n}%`;
+    if (n === 0 && showPlusZero) return '+0%';
+    return `${n}%`;
+  }
+
+  function syncAdjustmentUI() {
+    if (brightnessSlider) brightnessSlider.value = brightness;
+    if (brightnessVal) brightnessVal.textContent = `${brightness}%`;
+    if (brightnessBadge) brightnessBadge.textContent = formatSignedPct(brightness, true);
+
+    if (contrastSlider) contrastSlider.value = contrast;
+    if (contrastVal) contrastVal.textContent = `${contrast}%`;
+    if (contrastBadge) contrastBadge.textContent = formatSignedPct(contrast, false);
+
+    if (saturationSlider) saturationSlider.value = saturation;
+    if (saturationVal) saturationVal.textContent = `${saturation}%`;
+    if (saturationBadge) saturationBadge.textContent = formatSignedPct(saturation, false);
+
+    if (sharpnessSlider) sharpnessSlider.value = sharpness;
+    if (sharpnessVal) sharpnessVal.textContent = `${sharpness}%`;
+    if (sharpnessBadge) sharpnessBadge.textContent = `${sharpness}%`;
+  }
+
   function getEditorSnapshot() {
-    return { zoom, offsetX, offsetY, rotateDeg, isMirrored };
+    return {
+      zoom,
+      offsetX,
+      offsetY,
+      rotateDeg,
+      isMirrored,
+      brightness,
+      contrast,
+      saturation,
+      sharpness
+    };
   }
 
   function updateHistoryButtons() {
@@ -80,7 +134,11 @@
       current.offsetX === snap.offsetX &&
       current.offsetY === snap.offsetY &&
       current.rotateDeg === snap.rotateDeg &&
-      current.isMirrored === snap.isMirrored
+      current.isMirrored === snap.isMirrored &&
+      current.brightness === snap.brightness &&
+      current.contrast === snap.contrast &&
+      current.saturation === snap.saturation &&
+      current.sharpness === snap.sharpness
     ) {
       return;
     }
@@ -104,11 +162,17 @@
     offsetY = snap.offsetY;
     rotateDeg = snap.rotateDeg;
     isMirrored = snap.isMirrored;
+    brightness = typeof snap.brightness === 'number' ? snap.brightness : 0;
+    contrast = typeof snap.contrast === 'number' ? snap.contrast : 0;
+    saturation = typeof snap.saturation === 'number' ? snap.saturation : 0;
+    sharpness = typeof snap.sharpness === 'number' ? snap.sharpness : 0;
+
     zoomSlider.value = Math.round(zoom * 100);
     zoomVal.textContent = `${Math.round(zoom * 100)}%`;
     rotateSlider.value = rotateDeg;
     rotateVal.textContent = `${rotateDeg}°`;
     mirrorBtn.classList.toggle('active', isMirrored);
+    syncAdjustmentUI();
     renderEditor();
     updateHistoryButtons();
   }
@@ -180,6 +244,12 @@
   let rotateDeg = 0;
   let isMirrored = false;
 
+  // Image adjustment state
+  let brightness = 0; // -50 .. +50
+  let contrast = 0;   // -50 .. +50
+  let saturation = 0; // -100 .. +100
+  let sharpness = 0;  // 0 .. 100
+
   let outputLayout = 'single'; // single | 4r | a4
   let photoCountMode = 'auto';
   let gapMm = 4;
@@ -191,6 +261,97 @@
   let dragStartY = 0;
   let startOffsetX = 0;
   let startOffsetY = 0;
+
+  function clampByte(v) {
+    return v < 0 ? 0 : (v > 255 ? 255 : v);
+  }
+
+  // Terapkan kecerahan, kontras, saturasi, hitam putih, dan ketajaman via piksel Canvas
+  // (aman & konsisten di semua browser termasuk iOS Safari / WebKit)
+  function applyImageAdjustments(ctx, w, h) {
+    const hasTone =
+      brightness !== 0 ||
+      contrast !== 0 ||
+      saturation !== 0 ||
+      colorMode === 'bw';
+    const hasSharp = sharpness > 0;
+
+    if (!hasTone && !hasSharp) return;
+
+    const imgData = ctx.getImageData(0, 0, w, h);
+    const d = imgData.data;
+
+    if (hasTone) {
+      // Brightness: -50..+50 -> pergeseran level warna
+      const brightOffset = brightness * 2.55 * 0.65;
+      // Contrast: -50..+50 -> faktor kontras halus
+      const cVal = contrast * 2.55;
+      const contrastFactor = (259 * (cVal + 255)) / (255 * (259 - cVal));
+      // Saturation: -100..+100 -> 0..2
+      const satFactor = 1 + saturation / 100;
+      const isBW = colorMode === 'bw';
+
+      for (let i = 0; i < d.length; i += 4) {
+        let r = d[i];
+        let g = d[i + 1];
+        let b = d[i + 2];
+
+        // 1. Kecerahan
+        if (brightness !== 0) {
+          r += brightOffset;
+          g += brightOffset;
+          b += brightOffset;
+        }
+
+        // 2. Kontras
+        if (contrast !== 0) {
+          r = contrastFactor * (r - 128) + 128;
+          g = contrastFactor * (g - 128) + 128;
+          b = contrastFactor * (b - 128) + 128;
+        }
+
+        // 3. Hitam Putih atau Saturasi
+        if (isBW) {
+          const gray = 0.299 * r + 0.587 * g + 0.114 * b;
+          r = g = b = gray;
+        } else if (saturation !== 0) {
+          const gray = 0.299 * r + 0.587 * g + 0.114 * b;
+          r = gray + (r - gray) * satFactor;
+          g = gray + (g - gray) * satFactor;
+          b = gray + (b - gray) * satFactor;
+        }
+
+        d[i] = clampByte(r);
+        d[i + 1] = clampByte(g);
+        d[i + 2] = clampByte(b);
+      }
+    }
+
+    if (hasSharp) {
+      // Unsharp / kernel konvolusi 3x3 proporsional terhadap slider ketajaman (0..100)
+      const amount = (sharpness / 100) * 0.85;
+      const src = new Uint8ClampedArray(d);
+      const stride = w * 4;
+
+      for (let y = 1; y < h - 1; y++) {
+        const row = y * stride;
+        for (let x = 1; x < w - 1; x++) {
+          const idx = row + x * 4;
+          for (let ch = 0; ch < 3; ch++) {
+            const center = src[idx + ch];
+            const blur =
+              (src[idx + ch - 4] +
+                src[idx + ch + 4] +
+                src[idx + ch - stride] +
+                src[idx + ch + stride]) * 0.25;
+            d[idx + ch] = clampByte(center + (center - blur) * amount * 2.2);
+          }
+        }
+      }
+    }
+
+    ctx.putImageData(imgData, 0, 0);
+  }
 
   function getTargetPx() {
     const w = Math.max(100, Math.round(widthCm * CM_TO_PX));
@@ -239,17 +400,9 @@
       }
       ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
       ctx.restore();
-    }
 
-    // Konversi ke Hitam Putih (Grayscale) — aman di semua browser & iOS Safari
-    if (colorMode === 'bw' && img) {
-      const imgData = ctx.getImageData(0, 0, w, h);
-      const d = imgData.data;
-      for (let i = 0; i < d.length; i += 4) {
-        const gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-        d[i] = d[i + 1] = d[i + 2] = gray;
-      }
-      ctx.putImageData(imgData, 0, 0);
+      // Terapkan kecerahan, kontras, saturasi, B&W, dan ketajaman
+      applyImageAdjustments(ctx, w, h);
     }
 
     // Face & shoulder alignment guide (only in interactive editor)
@@ -361,6 +514,13 @@
       rotateSlider.value = 0;
       rotateVal.textContent = '0°';
       mirrorBtn.classList.remove('active');
+
+      brightness = 0;
+      contrast = 0;
+      saturation = 0;
+      sharpness = 0;
+      syncAdjustmentUI();
+
       resetHistory();
       renderEditor();
     };
@@ -437,6 +597,55 @@
     saveHistory();
     renderEditor();
   });
+
+  // Event listeners untuk Pengaturan Gambar (Kecerahan, Kontras, Saturasi, Ketajaman)
+  if (brightnessSlider) {
+    brightnessSlider.addEventListener('input', () => {
+      brightness = parseInt(brightnessSlider.value, 10) || 0;
+      syncAdjustmentUI();
+      renderEditor();
+    });
+    brightnessSlider.addEventListener('change', saveHistory);
+  }
+
+  if (contrastSlider) {
+    contrastSlider.addEventListener('input', () => {
+      contrast = parseInt(contrastSlider.value, 10) || 0;
+      syncAdjustmentUI();
+      renderEditor();
+    });
+    contrastSlider.addEventListener('change', saveHistory);
+  }
+
+  if (saturationSlider) {
+    saturationSlider.addEventListener('input', () => {
+      saturation = parseInt(saturationSlider.value, 10) || 0;
+      syncAdjustmentUI();
+      renderEditor();
+    });
+    saturationSlider.addEventListener('change', saveHistory);
+  }
+
+  if (sharpnessSlider) {
+    sharpnessSlider.addEventListener('input', () => {
+      sharpness = parseInt(sharpnessSlider.value, 10) || 0;
+      syncAdjustmentUI();
+      renderEditor();
+    });
+    sharpnessSlider.addEventListener('change', saveHistory);
+  }
+
+  if (resetAdjustBtn) {
+    resetAdjustBtn.addEventListener('click', () => {
+      brightness = 0;
+      contrast = 0;
+      saturation = 0;
+      sharpness = 0;
+      syncAdjustmentUI();
+      saveHistory();
+      renderEditor();
+    });
+  }
 
   // Catat riwayat saat selesai menggeser slider atau menggeser foto
   zoomSlider.addEventListener('change', saveHistory);
@@ -932,6 +1141,7 @@
   });
 
   // Init default badge
+  syncAdjustmentUI();
   updateDimBadge();
 })();
 
