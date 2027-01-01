@@ -2121,3 +2121,95 @@ body.app-closed .privacy-footer {
     padding: 1.5rem 0.9rem;
   }
 }
+
+/* === MODAL SETUP AI PASFOTO: CENTER & PROPORSIONAL DI HP === */
+#ai-setup-modal {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+}
+
+#ai-setup-modal.hidden {
+  display: none !important;
+}
+
+#ai-setup-modal .exit-modal-sheet {
+  position: relative;
+  width: 100%;
+  max-width: 390px;
+  margin: auto;
+  border-radius: 20px;
+  padding: 1.4rem 1.25rem 1.25rem;
+  box-shadow: 0 20px 45px rgba(15, 23, 42, 0.22);
+}
+
+/* Sembunyikan garis handle bottom-sheet karena modal sudah berada di tengah */
+#ai-setup-modal .exit-modal-handle {
+  display: none;
+}
+
+#ai-setup-title {
+  text-align: center;
+  font-size: 1.08rem;
+  line-height: 1.35;
+  margin-bottom: 0.55rem;
+}
+
+#ai-setup-modal .exit-modal-desc {
+  text-align: center;
+  font-size: 0.88rem;
+  line-height: 1.55;
+  margin-bottom: 1rem;
+}
+
+/* Tampilkan checkbox "Jangan tampilkan lagi" sejajar & rata tengah */
+#ai-setup-modal .toggle-item {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  width: 100%;
+  margin: 0 0 1.15rem !important;
+  font-size: 0.84rem;
+  color: var(--text-muted);
+  cursor: pointer;
+}
+
+#ai-setup-modal #ai-setup-dont-ask {
+  appearance: auto;
+  -webkit-appearance: checkbox;
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  accent-color: var(--primary);
+  flex-shrink: 0;
+  opacity: 1;
+  position: static;
+}
+
+#ai-setup-modal .exit-modal-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.65rem;
+  width: 100%;
+}
+
+#ai-setup-modal .exit-modal-actions button {
+  width: 100%;
+  min-height: 44px;
+  justify-content: center;
+  text-align: center;
+  padding: 0.65rem 0.85rem;
+  font-size: 0.88rem;
+}
+
+@media (max-width: 360px) {
+  #ai-setup-modal .exit-modal-sheet {
+    padding: 1.2rem 1rem 1rem;
+  }
+
+  #ai-setup-modal .exit-modal-actions {
+    gap: 0.5rem;
+  }
+}
