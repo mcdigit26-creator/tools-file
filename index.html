@@ -83,7 +83,8 @@
     <!-- ==================== PANEL 1: GAMBAR ==================== -->
     <section id="panel-image" class="tool-panel active">
       <!-- Sub-mode Switcher Gambar -->
-      <div class="card" style="padding:0.85rem 1.15rem;margin-bottom:1.25rem;">
+      <div class="card mode-switcher-card">
+        <h2 class="card-title mode-switcher-title">Pilih Mode Gambar</h2>
         <div class="pill-group" id="img-submode-pills">
           <button type="button" class="pill active" data-submode="compress">Kompres &amp; Konversi Gambar</button>
           <button type="button" class="pill" data-submode="pasfoto">Pasfoto &amp; Cetak 4R / A4 (AI)</button>
@@ -504,21 +505,20 @@
       </div>
     </section>
 
-    <!-- ==================== PANEL 2: PDF ==================== -->
+   <!-- ==================== PANEL 2: PDF ==================== -->
     <section id="panel-pdf" class="tool-panel">
+      <div class="card mode-switcher-card">
+        <h2 class="card-title mode-switcher-title">Pilih Mode PDF</h2>
+        <div class="pill-group" id="pdf-mode-pills">
+          <button type="button" class="pill active" data-mode="compress">Kompres PDF</button>
+          <button type="button" class="pill" data-mode="img2pdf">Gambar &rarr; PDF</button>
+          <button type="button" class="pill" data-mode="pdf2img">PDF &rarr; Gambar</button>
+          <button type="button" class="pill" data-mode="merge">Gabung PDF</button>
+        </div>
+      </div>
+
       <div class="workspace-grid">
         <div class="col-left">
-          <div class="card">
-            <h2 class="card-title">Pilih Mode PDF</h2>
-            <div class="pill-group" id="pdf-mode-pills">
-              <button type="button" class="pill active" data-mode="compress">Kompres PDF</button>
-              <button type="button" class="pill" data-mode="img2pdf">Gambar &rarr; PDF</button>
-              <button type="button" class="pill" data-mode="pdf2img">PDF &rarr; Gambar</button>
-              <button type="button" class="pill" data-mode="merge">Gabung PDF</button>
-            </div>
-          </div>
-
-          <div class="card">
             <h2 class="card-title">Unggah File</h2>
             <div id="pdf-dropzone" class="dropzone">
               <div id="pdf-drop-empty" class="drop-empty">
@@ -634,20 +634,7 @@
     </section>
 
     <!-- ==================== PANEL 3: WORD (DOCX) ==================== -->
-    <section id="panel-docx" class="tool-panel">
-      <div class="workspace-grid">
-        <div class="col-left">
-          <div class="card">
-            <h2 class="card-title">Pilih Mode Word (.docx)</h2>
-            <div class="pill-group" id="docx-mode-pills">
-              <button type="button" class="pill active" data-mode="compress">Kompres DOCX</button>
-              <button type="button" class="pill" data-mode="to-pdf">DOCX &rarr; PDF</button>
-              <button type="button" class="pill" data-mode="to-txt">DOCX &rarr; Teks / HTML</button>
-              <button type="button" class="pill" data-mode="merge">Gabung DOCX</button>
-            </div>
-          </div>
-
-          <div class="card">
+        <div class="card">
             <h2 class="card-title">Unggah File Word</h2>
             <div id="docx-dropzone" class="dropzone">
               <div id="docx-drop-empty" class="drop-empty">
@@ -661,7 +648,18 @@
               <input type="file" id="docx-input" accept=".docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document" hidden />
             </div>
           </div>
-
+    <section id="panel-docx" class="tool-panel">
+        <div class="workspace-grid">
+          <div class="col-left">
+            <div class="card">
+              <h2 class="card-title">Pilih Mode Word (.docx)</h2>
+                <div class="pill-group" id="docx-mode-pills">
+              <button type="button" class="pill active" data-mode="compress">Kompres DOCX</button>
+              <button type="button" class="pill" data-mode="to-pdf">DOCX &rarr; PDF</button>
+              <button type="button" class="pill" data-mode="to-txt">DOCX &rarr; Teks / HTML</button>
+              <button type="button" class="pill" data-mode="merge">Gabung DOCX</button>
+            </div>
+          </div>
           <div class="card">
             <h2 class="card-title">Pengaturan Output</h2>
             <div id="docx-opt-compress" class="mode-options">
@@ -761,20 +759,7 @@
     </section>
 
     <!-- ==================== PANEL 4: POWERPOINT (PPTX) ==================== -->
-    <section id="panel-pptx" class="tool-panel">
-      <div class="workspace-grid">
-        <div class="col-left">
-          <div class="card">
-            <h2 class="card-title">Pilih Mode PowerPoint (.pptx)</h2>
-            <div class="pill-group" id="pptx-mode-pills">
-              <button type="button" class="pill active" data-mode="compress">Kompres PPTX</button>
-              <button type="button" class="pill" data-mode="to-pdf">PPTX &rarr; PDF</button>
-              <button type="button" class="pill" data-mode="extract-img">Ekstrak Gambar</button>
-              <button type="button" class="pill" data-mode="extract-txt">Ekstrak Teks Slide</button>
-            </div>
-          </div>
-
-          <div class="card">
+        <div class="card">
             <h2 class="card-title">Unggah File Presentasi</h2>
             <div id="pptx-dropzone" class="dropzone">
               <div id="pptx-drop-empty" class="drop-empty">
@@ -795,7 +780,19 @@
               <input type="file" id="pptx-input" accept=".pptx,application/vnd.openxmlformats-officedocument.presentationml.presentation" hidden />
             </div>
           </div>
-
+    
+      <section id="panel-pptx" class="tool-panel">
+      <div class="workspace-grid">
+        <div class="col-left">
+          <div class="card">
+            <h2 class="card-title">Pilih Mode PowerPoint (.pptx)</h2>
+            <div class="pill-group" id="pptx-mode-pills">
+              <button type="button" class="pill active" data-mode="compress">Kompres PPTX</button>
+              <button type="button" class="pill" data-mode="to-pdf">PPTX &rarr; PDF</button>
+              <button type="button" class="pill" data-mode="extract-img">Ekstrak Gambar</button>
+              <button type="button" class="pill" data-mode="extract-txt">Ekstrak Teks Slide</button>
+            </div>
+          </div>
           <div class="card">
             <h2 class="card-title">Pengaturan Output</h2>
             <div id="pptx-opt-compress" class="mode-options">
