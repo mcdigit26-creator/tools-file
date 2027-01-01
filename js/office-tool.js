@@ -48,6 +48,92 @@
     return zip;
   }
 
+  // Helper kompatibilitas ikon PPTX/DOCX: pilih rId gambar yang didukung browser
+  // Prioritas: PNG/JPG/WebP/GIF/BMP > SVG (termasuk asvg:svgBlip) > lewati EMF/WMF jika ada alternatif
+  function pickBestBlipRid(blipNode, relsMap) {
+    if (!blipNode) return null;
+    const candidates = [];
+
+    // 1. Cek SVG modern Office (a:extLst -> asvg:svgBlip)
+    const allNodes = blipNode.getElementsByTagName('*');
+    for (let i = 0; i < allNodes.length; i++) {
+      const el = allNodes[i];
+      if (el.localName === 'svgBlip') {
+        const rid = el.getAttribute('r:embed')
+          || el.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'embed')
+          || el.getAttribute('embed');
+        if (rid) candidates.push(rid);
+      }
+    }
+
+    // 2. Cek r:embed standar pada a:blip
+    const mainRid = blipNode.getAttribute('r:embed')
+      || blipNode.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'embed')
+      || blipNode.getAttribute('embed');
+    if (mainRid) candidates.push(mainRid);
+
+    const getTarget = (rid) => {
+      const rel = relsMap && relsMap[rid];
+      if (!rel) return '';
+      return String(typeof rel === 'string' ? rel : (rel.fullPath || rel.target || '')).toLowerCase();
+    };
+
+    // Prioritas 1: raster yang pasti didukung browser & html2canvas
+    for (const rid of candidates) {
+      if (/\.(png|jpe?g|webp|gif|bmp)$/.test(getTarget(rid))) return rid;
+    }
+    // Prioritas 2: SVG
+    for (const rid of candidates) {
+      if (/\.svg$/.test(getTarget(rid))) return rid;
+    }
+    return mainRid || null;
+  }
+
+  // Helper kompatibilitas: ubah SVG di ppt/media/ menjadi PNG Blob agar tidak jadi kotak putih/biru di html2canvas
+  async function rasterizeSvgBlob(svgBlob) {
+    try {
+      let svgText = await svgBlob.text();
+      if (!/xmlns=/.test(svgText)) {
+        svgText = svgText.replace('<svg', '<svg xmlns="http://www.w3.org/2000/svg"');
+      }
+      const cleanBlob = new Blob([svgText], { type: 'image/svg+xml;charset=utf-8' });
+      const tmpUrl = URL.createObjectURL(cleanBlob);
+      const pngBlob = await new Promise((resolve) => {
+        const img = new Image();
+        img.crossOrigin = 'anonymous';
+        img.onload = () => {
+          try {
+            const w = Math.max(128, img.naturalWidth || 256);
+            const h = Math.max(128, img.naturalHeight || 256);
+            const c = document.createElement('canvas');
+            c.width = w;
+            c.height = h;
+            const ctx = c.getContext('2d');
+            ctx.clearRect(0, 0, w, h);
+            ctx.drawImage(img, 0, 0, w, h);
+            c.toBlob((res) => {
+              c.width = 0;
+              c.height = 0;
+              URL.revokeObjectURL(tmpUrl);
+              resolve(res || null);
+            }, 'image/png');
+          } catch (_) {
+            URL.revokeObjectURL(tmpUrl);
+            resolve(null);
+          }
+        };
+        img.onerror = () => {
+          URL.revokeObjectURL(tmpUrl);
+          resolve(null);
+        };
+        img.src = tmpUrl;
+      });
+      return pngBlob || svgBlob;
+    } catch (_) {
+      return svgBlob;
+    }
+  }
+
   // Helper stabilitas UI: cegah proses stuck di HP/mode offline/iframe sandbox
   function yieldUI(ms = 0) {
     return new Promise(resolve => setTimeout(resolve, ms));
@@ -5031,7 +5117,7 @@ ${fontLinksHtml}
     if (blipFill && relsMap && imageUrlCache) {
       const blip = getXmlChild(blipFill, 'blip');
       if (blip) {
-        const rId = blip.getAttribute('r:embed') || blip.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'embed');
+        const rId = pickBestBlipRid(blip, relsMap);
         const rel = rId && relsMap[rId];
         const url = rel && imageUrlCache.get(rel.fullPath);
         if (url) return `url("${url}") center / cover no-repeat`;
@@ -5199,7 +5285,10 @@ ${fontLinksHtml}
     );
     for (let i = 0; i < mediaKeys.length; i++) {
       try {
-        const blob = await zip.files[mediaKeys[i]].async('blob');
+        let blob = await zip.files[mediaKeys[i]].async('blob');
+        if (/\.svg$/i.test(mediaKeys[i])) {
+          blob = await rasterizeSvgBlob(blob);
+        }
         const url = URL.createObjectURL(blob);
         pptxRenderAssetUrls.push(url);
         imageUrlCache.set(mediaKeys[i], url);
@@ -5503,7 +5592,7 @@ ${fontLinksHtml}
             if (!box || box.w <= 1 || box.h <= 1) return;
             const blipFill = getXmlChild(node, 'blipFill');
             const blip = getXmlChild(blipFill, 'blip');
-            const rId = blip && (blip.getAttribute('r:embed') || blip.getAttributeNS('http://schemas.openxmlformats.org/officeDocument/2006/relationships', 'embed'));
+            const rId = pickBestBlipRid(blip, relsMap);
             const rel = rId && relsMap[rId];
             const url = rel && imageUrlCache.get(rel.fullPath);
             if (!url) return;
