@@ -340,3 +340,79 @@ window.FileTools = window.FileTools || {};
     }
   });
 })();
+
+/* === FIRST-RUN AI MODE SETUP PROMPT === */
+(() => {
+  const modal = document.getElementById('ai-setup-modal');
+  if (!modal) return;
+
+  const installBtn = document.getElementById('ai-setup-install-btn');
+  const skipBtn = document.getElementById('ai-setup-skip-btn');
+  const backdrop = document.getElementById('ai-setup-backdrop');
+  const dontAsk = document.getElementById('ai-setup-dont-ask');
+  const progWrap = document.getElementById('ai-setup-progress');
+  const progBar = document.getElementById('ai-setup-bar');
+  const progStatus = document.getElementById('ai-setup-status');
+
+  const KEY_READY = 'ct7_ai_ready';
+  const KEY_DISMISSED = 'ct7_ai_setup_dismissed';
+
+  // Jangan tampilkan jika sudah terunduh, ditolak permanen, atau sedang offline
+  if (
+    localStorage.getItem(KEY_READY) === '1' ||
+    localStorage.getItem(KEY_DISMISSED) === '1' ||
+    !navigator.onLine
+  ) {
+    return;
+  }
+
+  // Tampilkan 1.5 detik setelah aplikasi terbuka agar tidak bertabrakan dengan splash screen
+  setTimeout(() => {
+    modal.classList.remove('hidden');
+  }, 1500);
+
+  function closeModal() {
+    if (dontAsk && dontAsk.checked) {
+      localStorage.setItem(KEY_DISMISSED, '1');
+    }
+    modal.classList.add('hidden');
+  }
+
+  skipBtn.addEventListener('click', closeModal);
+  backdrop.addEventListener('click', closeModal);
+
+  installBtn.addEventListener('click', async () => {
+    installBtn.disabled = true;
+    skipBtn.disabled = true;
+    progWrap.classList.remove('hidden');
+    progStatus.textContent = 'Mengunduh modul AI...';
+
+    try {
+      // Sesuaikan URL impor ini jika di js/pasfoto-tool.js memakai versi/CDN berbeda
+      const mod = await import('https://esm.sh/@imgly/background-removal');
+      const preloadFn = mod.preload || (mod.default && mod.default.preload);
+
+      if (typeof preloadFn === 'function') {
+        await preloadFn({
+          progress: (key, current, total) => {
+            if (total > 0) {
+              const pct = Math.round((current / total) * 100);
+              progBar.style.width = `${pct}%`;
+              progStatus.textContent = `Mengunduh model AI: ${pct}%`;
+            }
+          }
+        });
+      }
+
+      localStorage.setItem(KEY_READY, '1');
+      progBar.style.width = '100%';
+      progStatus.textContent = 'Mode AI siap digunakan secara offline!';
+      setTimeout(() => modal.classList.add('hidden'), 1200);
+    } catch (err) {
+      console.warn('[Convertools7] Gagal preload AI:', err);
+      progStatus.textContent = 'Unduhan gagal. Periksa koneksi lalu coba lewat tab Pasfoto.';
+      installBtn.disabled = false;
+      skipBtn.disabled = false;
+    }
+  });
+})();
