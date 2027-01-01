@@ -1,7 +1,9 @@
-// Add-on Pisah PDF untuk Convertools7 (berbasis pdf-lib & JSZip)
+// Add-on Pisah PDF + Pratinjau untuk Convertools7 (berbasis pdf-lib, JSZip & pdf.js)
 (function () {
   if (window.__ctPdfSplitAddon) return;
   window.__ctPdfSplitAddon = true;
+
+  const PREVIEW_BATCH_SIZE = 5;
 
   function formatBytes(bytes) {
     if (window.FileTools && typeof window.FileTools.formatBytes === 'function') {
@@ -94,6 +96,56 @@
       .ct-split-top-card {
         margin-bottom: 1rem;
       }
+      .ct-split-preview-wrap {
+        margin: 1rem 0;
+        border: 1px solid var(--border, #cbd5e1);
+        border-radius: 12px;
+        background: var(--surface-alt, #f8fafc);
+        overflow: hidden;
+      }
+      .ct-split-preview-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 0.65rem 0.9rem;
+        border-bottom: 1px solid var(--border, #e2e8f0);
+        background: var(--surface, #ffffff);
+        font-size: 0.86rem;
+      }
+      .ct-split-preview-list {
+        max-height: 460px;
+        overflow-y: auto;
+        padding: 0.85rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.85rem;
+      }
+      .ct-split-page-card {
+        background: #ffffff;
+        border: 1px solid var(--border, #cbd5e1);
+        border-radius: 8px;
+        overflow: hidden;
+        box-shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
+      }
+      .ct-split-page-card canvas {
+        display: block;
+        width: 100%;
+        height: auto;
+        background: #ffffff;
+      }
+      .ct-split-page-cap {
+        padding: 0.4rem 0.65rem;
+        font-size: 0.76rem;
+        color: var(--text-muted, #64748b);
+        border-top: 1px solid var(--border, #e2e8f0);
+        background: var(--surface, #f8fafc);
+        display: flex;
+        justify-content: space-between;
+      }
+      .ct-split-more-btn {
+        width: calc(100% - 1.7rem);
+        margin: 0 0.85rem 0.85rem;
+      }
     `;
     document.head.appendChild(st);
   }
@@ -117,7 +169,7 @@
     splitPill.textContent = 'Pisah PDF';
     pillsWrap.appendChild(splitPill);
 
-    // 2. Bangun UI Pisah PDF (mengikuti gaya kartu Convertools7)
+    // 2. Bangun UI Pisah PDF lengkap dengan kotak Pratinjau PDF
     const splitWrap = document.createElement('div');
     splitWrap.id = 'ct-pdf-split-workspace';
     splitWrap.className = 'workspace-grid hidden';
@@ -206,6 +258,17 @@
               </div>
             </div>
 
+            <div id="ct-split-preview-wrap" class="ct-split-preview-wrap hidden">
+              <div class="ct-split-preview-head">
+                <strong>Pratinjau PDF</strong>
+                <span id="ct-split-preview-count">-</span>
+              </div>
+              <div id="ct-split-preview-list" class="ct-split-preview-list"></div>
+              <button type="button" id="ct-split-more-btn" class="btn-outline btn-sm ct-split-more-btn hidden">
+                Muat Halaman Berikutnya
+              </button>
+            </div>
+
             <a id="ct-split-dl-btn" class="btn-emerald btn-lg" download>
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
               <span id="ct-split-dl-label">Unduh Hasil</span>
@@ -246,6 +309,10 @@
     const statOrig = splitWrap.querySelector('#ct-split-stat-orig');
     const statOut = splitWrap.querySelector('#ct-split-stat-out');
     const statSize = splitWrap.querySelector('#ct-split-stat-size');
+    const previewWrap = splitWrap.querySelector('#ct-split-preview-wrap');
+    const previewCount = splitWrap.querySelector('#ct-split-preview-count');
+    const previewList = splitWrap.querySelector('#ct-split-preview-list');
+    const moreBtn = splitWrap.querySelector('#ct-split-more-btn');
     const dlBtn = splitWrap.querySelector('#ct-split-dl-btn');
     const dlLabel = splitWrap.querySelector('#ct-split-dl-label');
 
@@ -254,6 +321,104 @@
     let currentBytes = null;
     let totalPages = 0;
     let outUrl = null;
+
+    // State pratinjau PDF (pdf.js)
+    let previewPdfDoc = null;
+    let previewIndices = [];
+    let previewRendered = 0;
+    let previewLabels = [];
+    let previewToken = 0;
+
+    function resetPreview() {
+      previewToken++;
+      previewRendered = 0;
+      previewIndices = [];
+      previewLabels = [];
+      previewList.innerHTML = '';
+      moreBtn.classList.add('hidden');
+      previewWrap.classList.add('hidden');
+      if (previewPdfDoc && typeof previewPdfDoc.destroy === 'function') {
+        try { previewPdfDoc.destroy(); } catch (_) {}
+      }
+      previewPdfDoc = null;
+    }
+
+    async function renderPreviewBatch(token) {
+      if (!previewPdfDoc || token !== previewToken) return;
+      const end = Math.min(previewRendered + PREVIEW_BATCH_SIZE, previewIndices.length);
+      moreBtn.disabled = true;
+
+      for (let i = previewRendered; i < end; i++) {
+        if (token !== previewToken) return;
+        const pageNum = previewIndices[i] + 1;
+        try {
+          const page = await previewPdfDoc.getPage(pageNum);
+          if (token !== previewToken) return;
+          const baseVp = page.getViewport({ scale: 1 });
+          const targetW = Math.min(720, Math.max(320, previewList.clientWidth - 28 || 520));
+          const scale = Math.min(1.6, targetW / baseVp.width);
+          const vp = page.getViewport({ scale });
+
+          const card = document.createElement('div');
+          card.className = 'ct-split-page-card';
+          const canvas = document.createElement('canvas');
+          canvas.width = Math.ceil(vp.width);
+          canvas.height = Math.ceil(vp.height);
+          const ctx = canvas.getContext('2d');
+          await page.render({ canvasContext: ctx, viewport: vp }).promise;
+
+          const cap = document.createElement('div');
+          cap.className = 'ct-split-page-cap';
+          cap.innerHTML = `<span>Halaman ${pageNum}</span><span>${previewLabels[i] || ''}</span>`;
+
+          card.appendChild(canvas);
+          card.appendChild(cap);
+          previewList.appendChild(card);
+        } catch (err) {
+          console.warn('[Convertools7 Pisah PDF] Gagal render pratinjau hal.', pageNum, err);
+        }
+      }
+
+      if (token !== previewToken) return;
+      previewRendered = end;
+      const remaining = previewIndices.length - previewRendered;
+      if (remaining > 0) {
+        moreBtn.textContent = `Muat Halaman Berikutnya (sisa ${remaining} hal.)`;
+        moreBtn.classList.remove('hidden');
+        moreBtn.disabled = false;
+      } else {
+        moreBtn.classList.add('hidden');
+      }
+    }
+
+    async function setupPreview(pdfBytes, pageIndices, labels) {
+      resetPreview();
+      if (!window.pdfjsLib || typeof window.pdfjsLib.getDocument !== 'function') {
+        return;
+      }
+      const myToken = previewToken;
+      try {
+        const loadingTask = window.pdfjsLib.getDocument({ data: pdfBytes.slice(0) });
+        const doc = await loadingTask.promise;
+        if (myToken !== previewToken) {
+          try { doc.destroy(); } catch (_) {}
+          return;
+        }
+        previewPdfDoc = doc;
+        previewIndices = pageIndices;
+        previewLabels = labels;
+        previewCount.textContent = `${pageIndices.length} halaman`;
+        previewWrap.classList.remove('hidden');
+        await renderPreviewBatch(myToken);
+      } catch (err) {
+        console.warn('[Convertools7 Pisah PDF] Pratinjau tidak tersedia:', err);
+        previewWrap.classList.add('hidden');
+      }
+    }
+
+    moreBtn.addEventListener('click', () => {
+      renderPreviewBatch(previewToken);
+    });
 
     function setProgress(pct, txt) {
       progWrap.classList.remove('hidden');
@@ -310,6 +475,7 @@
       currentBytes = null;
       totalPages = 0;
       processBtn.disabled = true;
+      resetPreview();
       filenameEl.textContent = `${file.name} (${formatBytes(file.size)})`;
       pageInfoEl.textContent = 'Membaca jumlah halaman...';
       dropEmpty.classList.add('hidden');
@@ -365,6 +531,7 @@
     processBtn.addEventListener('click', async () => {
       if (!currentBytes || !totalPages) return;
       processBtn.disabled = true;
+      resetPreview();
       resBody.classList.add('hidden');
       resEmpty.classList.add('hidden');
 
@@ -399,10 +566,17 @@
           dlBtn.href = outUrl;
           dlBtn.download = outName;
           dlLabel.textContent = `Unduh ${outName} (${formatBytes(blob.size)})`;
+
+          resBody.classList.remove('hidden');
+          const previewIndicesOut = indices.map((_, idx) => idx);
+          const previewLabelsOut = indices.map(origIdx => `Asli hal. ${origIdx + 1}`);
+          setupPreview(outBytes, previewIndicesOut, previewLabelsOut);
         } else {
           if (!window.JSZip) throw new Error('Library JSZip belum termuat.');
           const zip = new window.JSZip();
           const padLen = String(totalPages).length;
+          const allIndices = [];
+          const allLabels = [];
 
           for (let i = 0; i < totalPages; i++) {
             const pct = 15 + Math.round(((i + 1) / totalPages) * 70);
@@ -412,7 +586,10 @@
             singleDoc.addPage(page);
             const singleBytes = await singleDoc.save();
             const num = String(i + 1).padStart(padLen, '0');
-            zip.file(`${baseName}-hal-${num}.pdf`, singleBytes);
+            const partName = `${baseName}-hal-${num}.pdf`;
+            zip.file(partName, singleBytes);
+            allIndices.push(i);
+            allLabels.push(partName);
           }
 
           setProgress(90, 'Mengemas semua halaman ke ZIP...');
@@ -427,9 +604,10 @@
           dlBtn.href = outUrl;
           dlBtn.download = outName;
           dlLabel.textContent = `Unduh ${outName} (${formatBytes(zipBlob.size)})`;
-        }
 
-        resBody.classList.remove('hidden');
+          resBody.classList.remove('hidden');
+          setupPreview(new Uint8Array(currentBytes), allIndices, allLabels);
+        }
       } catch (err) {
         console.error('[Convertools7 Pisah PDF]', err);
         resEmpty.classList.remove('hidden');
