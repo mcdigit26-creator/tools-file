@@ -112,7 +112,7 @@
     renderEditor();
     updateHistoryButtons();
   }
-  
+
   const layoutPills = document.querySelectorAll('#pf-layout-pills .pill');
   const sheetOptions = document.getElementById('pf-sheet-options');
   const countPills = document.querySelectorAll('#pf-count-pills .pill');
@@ -150,6 +150,15 @@
     'a4': { label: 'Kertas A4 (21.0 × 29.7 cm)', wCm: 21.0, hCm: 29.7, marginMm: 10 }
   };
 
+  // Deteksi iOS lama (iOS 15 / 16) yang punya batas RAM WebKit ketat
+  const isLegacyIOS = (() => {
+    const ua = navigator.userAgent || '';
+    const isIOS = /iP(hone|ad|od)/i.test(ua);
+    const m = ua.match(/OS (\d+)_/);
+    const ver = m ? parseInt(m[1], 10) : 99;
+    return isIOS && ver <= 16;
+  })();
+
   // State
   let currentFile = null;
   let origImg = null;
@@ -170,7 +179,7 @@
 
   let rotateDeg = 0;
   let isMirrored = false;
-  
+
   let outputLayout = 'single'; // single | 4r | a4
   let photoCountMode = 'auto';
   let gapMm = 4;
@@ -231,16 +240,18 @@
       ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
       ctx.restore();
     }
+
     // Konversi ke Hitam Putih (Grayscale) — aman di semua browser & iOS Safari
- if (colorMode === 'bw' && img) {
-   const imgData = ctx.getImageData(0, 0, w, h);
-   const d = imgData.data;
-   for (let i = 0; i < d.length; i += 4) {
-     const gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
-     d[i] = d[i + 1] = d[i + 2] = gray;
-   }
-   ctx.putImageData(imgData, 0, 0);
- }
+    if (colorMode === 'bw' && img) {
+      const imgData = ctx.getImageData(0, 0, w, h);
+      const d = imgData.data;
+      for (let i = 0; i < d.length; i += 4) {
+        const gray = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+        d[i] = d[i + 1] = d[i + 2] = gray;
+      }
+      ctx.putImageData(imgData, 0, 0);
+    }
+
     // Face & shoulder alignment guide (only in interactive editor)
     if (showGuide && img) {
       ctx.save();
@@ -336,7 +347,6 @@
       dropEmpty.classList.add('hidden');
       dropSelected.classList.remove('hidden');
       stagePlaceholder.classList.add('hidden');
-      // Hapus BG AI ONNX
       removeBgBtn.disabled = false;
       removeBgLabel.textContent = 'Hapus Background (AI)';
       generateBtn.disabled = false;
@@ -436,19 +446,23 @@
   });
 
   // Tombol Undo & Redo
-  undoBtn.addEventListener('click', () => {
-    if (historyIndex > 0) {
-      historyIndex--;
-      applySnapshot(historyStack[historyIndex]);
-    }
-  });
+  if (undoBtn) {
+    undoBtn.addEventListener('click', () => {
+      if (historyIndex > 0) {
+        historyIndex--;
+        applySnapshot(historyStack[historyIndex]);
+      }
+    });
+  }
 
-  redoBtn.addEventListener('click', () => {
-    if (historyIndex < historyStack.length - 1) {
-      historyIndex++;
-      applySnapshot(historyStack[historyIndex]);
-    }
-  });
+  if (redoBtn) {
+    redoBtn.addEventListener('click', () => {
+      if (historyIndex < historyStack.length - 1) {
+        historyIndex++;
+        applySnapshot(historyStack[historyIndex]);
+      }
+    });
+  }
 
   // Shortcut Ctrl+Z / Ctrl+Y di desktop
   document.addEventListener('keydown', (e) => {
@@ -459,21 +473,21 @@
 
     if (e.key.toLowerCase() === 'z' && !e.shiftKey) {
       e.preventDefault();
-      undoBtn.click();
+      if (undoBtn) undoBtn.click();
     } else if (e.key.toLowerCase() === 'y' || (e.key.toLowerCase() === 'z' && e.shiftKey)) {
       e.preventDefault();
-      redoBtn.click();
+      if (redoBtn) redoBtn.click();
     }
   });
 
   guideToggle.addEventListener('change', renderEditor);
   colorModePills.forEach(p => {
-  p.addEventListener('click', () => {
-  colorModePills.forEach(x => x.classList.remove('active'));
-  p.classList.add('active');
-  colorMode = p.dataset.colormode;
-  renderEditor();
-  });
+    p.addEventListener('click', () => {
+      colorModePills.forEach(x => x.classList.remove('active'));
+      p.classList.add('active');
+      colorMode = p.dataset.colormode;
+      renderEditor();
+    });
   });
 
   // Background color pills
@@ -517,9 +531,9 @@
     }
     throw lastErr || new Error('Gagal memuat library AI ONNX. Pastikan koneksi internet aktif saat pertama kali.');
   }
-  
-// Haluskan tepi alpha (anti-halo) pada area rambut sebelum ditempel ke background merah/biru
-  function refineCutoutEdges(imgOrCanvas, strength = 0.55) {
+
+  // Haluskan tepi alpha (anti-halo) pada area rambut sebelum ditempel ke background merah/biru
+  function refineCutoutEdges(imgOrCanvas, strength = 0.45) {
     const w = imgOrCanvas.width;
     const h = imgOrCanvas.height;
     const c = document.createElement('canvas');
@@ -556,13 +570,6 @@
     ctx.putImageData(imgData, 0, 0);
     return c;
   }
-  const isLegacyIOS = (() => {
-    const ua = navigator.userAgent || '';
-    const isIOS = /iP(hone|ad|od)/i.test(ua);
-    const m = ua.match(/OS (\d+)_/);
-    const ver = m ? parseInt(m[1], 10) : 99;
-    return isIOS && ver <= 16;
-  })();
 
   // Perkecil dimensi foto sementara sebelum diproses AI agar RAM iPhone tidak jebol
   async function downscaleForAI(file, maxSide = 1024) {
@@ -584,6 +591,8 @@
         c.width = tw;
         c.height = th;
         const ctx = c.getContext('2d');
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, tw, th);
         ctx.drawImage(img, 0, 0, tw, th);
         c.toBlob((blob) => {
           // Bersihkan memori kanvas langsung
@@ -591,7 +600,7 @@
           c.height = 0;
           URL.revokeObjectURL(url);
           resolve(blob || file);
-        }, 'image/jpeg', 0.92);
+        }, 'image/jpeg', 0.9);
       };
       img.onerror = () => {
         URL.revokeObjectURL(url);
@@ -600,6 +609,86 @@
       img.src = url;
     });
   }
+
+  // Helper watchdog agar proses AI tidak pernah stuck selamanya di 25%
+  function runWithStallGuard(taskPromise, getLastProgressAt, opts = {}) {
+    const stallMs = opts.stallMs || 45000;
+    const totalMs = opts.totalMs || 180000;
+    const startTime = Date.now();
+
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const timer = setInterval(() => {
+        const now = Date.now();
+        if (now - getLastProgressAt() > stallMs) {
+          if (!settled) {
+            settled = true;
+            clearInterval(timer);
+            reject(new Error('Proses AI berhenti merespons (timeout). Periksa koneksi internet atau coba ulangi.'));
+          }
+        } else if (now - startTime > totalMs) {
+          if (!settled) {
+            settled = true;
+            clearInterval(timer);
+            reject(new Error('Waktu pemrosesan AI habis. Coba gunakan foto berukuran lebih kecil.'));
+          }
+        }
+      }, 2000);
+
+      taskPromise.then(
+        (res) => {
+          if (!settled) {
+            settled = true;
+            clearInterval(timer);
+            resolve(res);
+          }
+        },
+        (err) => {
+          if (!settled) {
+            settled = true;
+            clearInterval(timer);
+            reject(err);
+          }
+        }
+      );
+    });
+  }
+
+  // Format label progress per tahap agar tidak terkesan stuck di angka file sebelumnya
+  function updateAiProgressUI(key, current, total, state) {
+    const k = String(key || '').toLowerCase();
+    const rawPct = total > 0 ? Math.min(100, Math.round((current / total) * 100)) : 0;
+
+    if (k.includes('fetch')) {
+      const filePart = k.split('/').pop() || 'aset';
+      state.files[k] = rawPct;
+      const vals = Object.values(state.files);
+      const avg = vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : rawPct;
+      const displayPct = Math.max(10, Math.min(82, Math.round(10 + avg * 0.72)));
+      if (displayPct >= state.maxDisplayPct) {
+        state.maxDisplayPct = displayPct;
+      }
+      aiProgFill.style.width = `${state.maxDisplayPct}%`;
+      if (filePart.includes('wasm') || filePart.includes('onnx')) {
+        aiProgText.textContent = `Mengunduh komponen AI (${rawPct}%)...`;
+      } else {
+        aiProgText.textContent = `Mengunduh model AI (${rawPct}%)...`;
+      }
+    } else if (k.includes('compute') || k.includes('inference')) {
+      const displayPct = Math.max(state.maxDisplayPct, Math.min(98, Math.round(82 + rawPct * 0.16)));
+      state.maxDisplayPct = displayPct;
+      aiProgFill.style.width = `${displayPct}%`;
+      aiProgText.textContent = rawPct > 0
+        ? `Memproses potongan objek AI (${rawPct}%)...`
+        : 'Memproses potongan objek AI...';
+    } else if (total > 0) {
+      const displayPct = Math.max(state.maxDisplayPct, Math.min(95, rawPct));
+      state.maxDisplayPct = displayPct;
+      aiProgFill.style.width = `${displayPct}%`;
+      aiProgText.textContent = `Menyiapkan AI (${rawPct}%)...`;
+    }
+  }
+
   async function runBgRemoval() {
     if (!currentFile || isAiRunning) return;
     isAiRunning = true;
@@ -616,26 +705,41 @@
         throw new Error('Fungsi removeBackground tidak ditemukan.');
       }
 
-      // Pada iOS 15/16, batasi resolusi input & pakai model quint8 (jauh lebih hemat RAM)
-      const aiInput = isLegacyIOS ? await downscaleForAI(currentFile, 896) : await downscaleForAI(currentFile, 1280);
+      // Pada iOS 15/16: batasi resolusi 640px, model quint8, dan matikan proxyToWorker
+      // agar Safari/WebKit tidak deadlock atau kehabisan RAM saat inisialisasi WASM
+      const maxSide = isLegacyIOS ? 640 : 1024;
+      const aiInput = await downscaleForAI(currentFile, maxSide);
       const aiModel = isLegacyIOS ? 'isnet_quint8' : 'isnet_fp16';
+      const useWorker = !isLegacyIOS;
 
-      const blob = await removeBackground(aiInput, {
+      const progState = {
+        files: {},
+        maxDisplayPct: 10
+      };
+      let lastProgressAt = Date.now();
+
+      aiProgText.textContent = isLegacyIOS
+        ? 'Menyiapkan mode hemat RAM iOS...'
+        : 'Menghubungkan ke model AI...';
+
+      const bgTask = removeBackground(aiInput, {
         model: aiModel,
         device: 'cpu',
-        output: { format: 'image/png', quality: 0.92 },
+        proxyToWorker: useWorker,
+        output: { format: 'image/png', quality: isLegacyIOS ? 0.85 : 0.92 },
         progress: (key, current, total) => {
-          if (total > 0) {
-            const pct = Math.round((current / total) * 100);
-            aiProgFill.style.width = `${Math.max(10, pct)}%`;
-            if (key.includes('fetch')) {
-              aiProgText.textContent = `Mengunduh model AI (${pct}%)...`;
-            } else {
-              aiProgText.textContent = `Memproses potongan objek AI (${pct}%)...`;
-            }
-          }
+          lastProgressAt = Date.now();
+          updateAiProgressUI(key, current, total, progState);
         }
       });
+
+      const blob = await runWithStallGuard(bgTask, () => lastProgressAt, {
+        stallMs: isLegacyIOS ? 60000 : 45000,
+        totalMs: isLegacyIOS ? 210000 : 150000
+      });
+
+      aiProgFill.style.width = '99%';
+      aiProgText.textContent = 'Merapikan tepi rambut & hasil...';
 
       if (cutoutUrl) URL.revokeObjectURL(cutoutUrl);
       cutoutUrl = URL.createObjectURL(blob);
@@ -649,6 +753,9 @@
 
       // Proses anti-halo sekali saja; ganti warna Merah/Biru/Putih tetap instan
       cutoutImg = refineCutoutEdges(rawCutout, 0.45);
+      // Bebaskan URL sementara setelah gambar selesai disalin ke kanvas cutout
+      URL.revokeObjectURL(cutoutUrl);
+      cutoutUrl = null;
 
       // Jika warna masih 'original', otomatis pilih Merah agar perubahan langsung terlihat
       if (bgColor === 'original') {
@@ -665,10 +772,13 @@
       FT.toast('Background berhasil dihapus!');
     } catch (err) {
       console.error('AI BG Removal Error:', err);
-      FT.toast('Gagal menghapus background: ' + (err.message || 'Coba ulangi atau cek koneksi.'));
+      const msg = (err && err.message) ? err.message : 'Coba ulangi atau cek koneksi internet.';
+      aiHint.textContent = `Gagal memproses AI: ${msg}`;
+      FT.toast('Gagal menghapus background: ' + msg);
     } finally {
       isAiRunning = false;
       aiProgWrap.classList.add('hidden');
+      aiProgFill.style.width = '0%';
       removeBgBtn.disabled = !currentFile;
       generateBtn.disabled = !origImg;
     }
