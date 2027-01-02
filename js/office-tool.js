@@ -29,7 +29,12 @@
       throw new Error(`Ukuran data melebihi batas aman (${FT.formatBytes(maxFileBytes)}).`);
     }
 
-    const zip = await window.JSZip.loadAsync(buf);
+    let zip;
+    try {
+      zip = await window.JSZip.loadAsync(buf);
+    } catch (_) {
+      throw new Error('File bukan dokumen Office (.docx/.pptx) yang valid atau arsipnya rusak.');
+    }
     const names = Object.keys(zip.files);
     if (names.length > maxEntries) {
       throw new Error('Isi arsip terlalu banyak dan berisiko membebani memori browser.');
@@ -260,9 +265,9 @@
       const mime = isPng ? 'image/png' : 'image/jpeg';
 
       try {
-        const bmp = await createImageBitmap(origData);
-        let w = bmp.width;
-        let h = bmp.height;
+        const decoded = await FT.decodeImage(origData);
+        let w = decoded.width;
+        let h = decoded.height;
         if (maxWidth > 0 && w > maxWidth) {
           h = Math.round((h * maxWidth) / w);
           w = maxWidth;
@@ -275,13 +280,13 @@
           ctx.fillStyle = '#ffffff';
           ctx.fillRect(0, 0, w, h);
         }
-        ctx.drawImage(bmp, 0, 0, w, h);
+        ctx.drawImage(decoded.source, 0, 0, w, h);
 
         // Untuk PNG besar tanpa resize, jika tetap lebih besar kita pakai JPEG hanya jika bukan PNG (jaga ekstensi agar relasi XML Office 100% aman)
         const newBlob = await new Promise(res => c.toBlob(res, mime, quality));
         c.width = 0;
         c.height = 0;
-        if (typeof bmp.close === 'function') bmp.close();
+        if (typeof decoded.close === 'function') decoded.close();
         if (newBlob && newBlob.size < origData.size) {
           zip.file(path, newBlob);
           compressedCount++;

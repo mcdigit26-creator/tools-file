@@ -387,13 +387,24 @@
     });
   });
 
-  function onCustomDimChange() {
-    widthCm = Math.max(1, parseFloat(customWInput.value) || 3);
-    heightCm = Math.max(1, parseFloat(customHInput.value) || 4);
+  function onCustomDimChange(showWarning = false) {
+    const rawW = parseFloat(customWInput.value);
+    const rawH = parseFloat(customHInput.value);
+    const invalidW = Number.isNaN(rawW) || rawW < 1 || rawW > 20;
+    const invalidH = Number.isNaN(rawH) || rawH < 1 || rawH > 25;
+    widthCm = invalidW ? (rawW > 20 ? 20 : 3) : rawW;
+    heightCm = invalidH ? (rawH > 25 ? 25 : 4) : rawH;
+    if (showWarning && (invalidW || invalidH)) {
+      customWInput.value = String(widthCm);
+      customHInput.value = String(heightCm);
+      FT.toast('Ukuran custom pasfoto harus 1–20 cm (L) × 1–25 cm (T).');
+    }
     updateDimBadge();
   }
-  customWInput.addEventListener('input', onCustomDimChange);
-  customHInput.addEventListener('input', onCustomDimChange);
+  customWInput.addEventListener('input', () => onCustomDimChange(false));
+  customHInput.addEventListener('input', () => onCustomDimChange(false));
+  customWInput.addEventListener('blur', () => onCustomDimChange(true));
+  customHInput.addEventListener('blur', () => onCustomDimChange(true));
 
   // Zoom & Guide
   zoomSlider.addEventListener('input', () => {
@@ -720,23 +731,23 @@
         ? 'Menyiapkan mode hemat RAM iOS...'
         : 'Menghubungkan ke model AI...';
 
-      // Daftar sumber aset AI (prioritaskan jsDelivr yang lolos CSP & tidak butuh domain tambahan).
+      // Daftar sumber aset AI (prioritaskan staticimgly.com karena resources.json v1.5.5 aktif & 200 OK).
       // proxyToWorker dimatikan di semua perangkat agar tidak deadlock/error WebAssembly di Android, iOS, & PC.
       const attempts = [
-        {
-          publicPath: 'https://cdn.jsdelivr.net/npm/@imgly/background-removal-data@1.5.5/dist/',
-          model: aiModel,
-          proxyToWorker: false
-        },
         {
           publicPath: 'https://staticimgly.com/@imgly/background-removal-data/1.5.5/dist/',
           model: aiModel,
           proxyToWorker: false
         },
         {
-          // Fallback terakhir: pakai model quint8 hemat RAM + default publicPath bawaan library
+          // Fallback kedua: default publicPath bawaan library + model quint8 hemat RAM
           publicPath: undefined,
           model: 'isnet_quint8',
+          proxyToWorker: false
+        },
+        {
+          publicPath: 'https://cdn.jsdelivr.net/npm/@imgly/background-removal-data@1.5.5/dist/',
+          model: aiModel,
           proxyToWorker: false
         }
       ];
@@ -825,6 +836,13 @@
     } catch (err) {
       console.error('AI BG Removal Error:', err);
       const msg = (err && err.message) ? err.message : 'Coba ulangi atau cek koneksi internet.';
+      if (!cutoutImg && bgColor !== 'original') {
+        bgColor = 'original';
+        bgPills.forEach(x => x.classList.remove('active'));
+        const origPill = document.querySelector('#pf-bg-pills [data-bg="original"]');
+        if (origPill) origPill.classList.add('active');
+        renderEditor();
+      }
       aiHint.textContent = `Gagal memproses AI: ${msg}`;
       FT.toast('Gagal menghapus background: ' + msg);
     } finally {

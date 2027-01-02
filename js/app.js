@@ -53,6 +53,39 @@ window.FileTools = window.FileTools || {};
     return `&#9432; Ukuran menjadi +${Math.abs(diff).toFixed(1)}% (coba turunkan kualitas)`;
   };
 
+  FT.decodeImage = async function (blobOrFile) {
+    if (typeof window.createImageBitmap === 'function') {
+      try {
+        const bmp = await window.createImageBitmap(blobOrFile);
+        return {
+          source: bmp,
+          width: bmp.width,
+          height: bmp.height,
+          close: () => { if (typeof bmp.close === 'function') bmp.close(); }
+        };
+      } catch (_) {
+        // Fallback ke HTMLImageElement untuk iOS Safari lama / format tertentu
+      }
+    }
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(blobOrFile);
+      const img = new Image();
+      img.onload = () => {
+        resolve({
+          source: img,
+          width: img.naturalWidth || img.width,
+          height: img.naturalHeight || img.height,
+          close: () => URL.revokeObjectURL(url)
+        });
+      };
+      img.onerror = () => {
+        URL.revokeObjectURL(url);
+        reject(new Error('Gambar tidak dapat dibaca oleh browser.'));
+      };
+      img.src = url;
+    });
+  };
+
   // Service Worker Registration
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {
@@ -62,15 +95,24 @@ window.FileTools = window.FileTools || {};
     });
   }
 
-  // PWA Install Prompt
+  // PWA Install Prompt (+ panduan iOS Safari)
   let deferredPrompt = null;
   const installBtn = document.getElementById('install-btn');
   const isStandalone = () =>
     window.matchMedia('(display-mode: standalone)').matches ||
     window.navigator.standalone === true;
+  const isIOSSafari = (() => {
+    const ua = navigator.userAgent || '';
+    const isIOS = /iP(hone|ad|od)/i.test(ua);
+    const isSafari = /Safari/i.test(ua) && !/CriOS|FxiOS|EdgiOS|OPiOS/i.test(ua);
+    return isIOS && isSafari;
+  })();
 
   if (isStandalone()) {
     installBtn.classList.add('hidden');
+  } else if (isIOSSafari) {
+    installBtn.classList.remove('hidden');
+    installBtn.title = 'Cara install di iPhone/iPad';
   }
 
   window.addEventListener('beforeinstallprompt', (e) => {
@@ -87,13 +129,18 @@ window.FileTools = window.FileTools || {};
   });
 
   installBtn.addEventListener('click', async () => {
-    if (!deferredPrompt) return;
-    deferredPrompt.prompt();
-    const { outcome } = await deferredPrompt.userChoice;
-    if (outcome === 'accepted') {
-      installBtn.classList.add('hidden');
+    if (deferredPrompt) {
+      deferredPrompt.prompt();
+      const { outcome } = await deferredPrompt.userChoice;
+      if (outcome === 'accepted') {
+        installBtn.classList.add('hidden');
+      }
+      deferredPrompt = null;
+      return;
     }
-    deferredPrompt = null;
+    if (isIOSSafari && !isStandalone()) {
+      FT.toast('Di iPhone/iPad: ketuk Bagikan (Share) → "Tambah ke Layar Utama".');
+    }
   });
 
   // Dark Mode Toggle
@@ -101,6 +148,7 @@ window.FileTools = window.FileTools || {};
   const iconMoon = document.getElementById('icon-moon');
   const iconSun = document.getElementById('icon-sun');
   const themeLabel = document.getElementById('theme-label');
+  const metaThemeColor = document.getElementById('meta-theme-color');
 
   function applyTheme(theme) {
     document.documentElement.setAttribute('data-theme', theme);
@@ -109,6 +157,12 @@ window.FileTools = window.FileTools || {};
     iconMoon.classList.toggle('hidden', isDark);
     iconSun.classList.toggle('hidden', !isDark);
     if (themeLabel) themeLabel.textContent = isDark ? 'Mode Terang' : 'Mode Gelap';
+    if (themeToggle) {
+      themeToggle.setAttribute('aria-label', isDark ? 'Ganti ke Mode Terang' : 'Ganti ke Mode Gelap');
+    }
+    if (metaThemeColor) {
+      metaThemeColor.setAttribute('content', isDark ? '#0f172a' : '#2563eb');
+    }
   }
 
   const savedTheme = localStorage.getItem('ft-theme') ||
@@ -130,6 +184,22 @@ window.FileTools = window.FileTools || {};
       panels.forEach(p => p.classList.toggle('active', p.id === 'panel-' + target));
     });
   });
+
+  // Fallback indikator scroll fade untuk tab horizontal (browser tanpa scroll-driven animation)
+  if (!window.CSS || !CSS.supports('animation-timeline', 'scroll()')) {
+    const tabsScroller = document.querySelector('.tabs-inner');
+    if (tabsScroller && tabsScroller.firstElementChild && tabsScroller.lastElementChild && 'IntersectionObserver' in window) {
+      const first = tabsScroller.firstElementChild;
+      const last = tabsScroller.lastElementChild;
+      const observer = new IntersectionObserver(entries => {
+        for (const { target, intersectionRatio } of entries) {
+          tabsScroller.classList.toggle(target === first ? 'more-start' : 'more-end', intersectionRatio < 1);
+        }
+      }, { root: tabsScroller, threshold: 1, rootMargin: '1px' });
+      observer.observe(first);
+      observer.observe(last);
+    }
+  }
 
   // Configure PDF.js worker once loaded
   window.addEventListener('load', () => {
@@ -399,6 +469,7 @@ window.FileTools = window.FileTools || {};
 
       if (typeof preloadFn === 'function') {
         await preloadFn({
+          publicPath: 'https://staticimgly.com/@imgly/background-removal-data/1.5.5/dist/',
           progress: (key, current, total) => {
             if (total > 0) {
               const pct = Math.round((current / total) * 100);

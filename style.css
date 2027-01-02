@@ -59,6 +59,7 @@ body {
   max-width: 100%;
   overflow-x: clip;
   min-height: 100vh;
+  min-height: 100dvh;
   display: flex;
   flex-direction: column;
   line-height: 1.5;
@@ -144,6 +145,18 @@ body {
 }
 
 /* TABS BAR */
+@property --tab-fade-start {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+@property --tab-fade-end {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
 .tabs-bar {
   background: var(--surface);
   border-bottom: 1px solid var(--border);
@@ -158,8 +171,27 @@ body {
   gap: 0.5rem;
   overflow-x: auto;
   scrollbar-width: none;
+  --fade-size: 2.25rem;
+  scroll-padding-inline: var(--fade-size);
+  mask:
+    linear-gradient(black, black) no-clip subtract,
+    linear-gradient(to right, black, transparent) 0 0 / var(--tab-fade-start) 100% no-repeat no-clip,
+    linear-gradient(to right, transparent, black) 100% 0 / var(--tab-fade-end) 100% no-repeat no-clip;
+  animation: ct-tab-fade-start linear both, ct-tab-fade-end linear both;
+  animation-timeline: scroll(self inline);
+  animation-range: 0 var(--fade-size), calc(100% - var(--fade-size)) 100%;
+  transition: --tab-fade-start 0.2s, --tab-fade-end 0.2s;
 }
+.tabs-inner.more-start { --tab-fade-start: var(--fade-size); }
+.tabs-inner.more-end { --tab-fade-end: var(--fade-size); }
 .tabs-inner::-webkit-scrollbar { display: none; }
+
+@keyframes ct-tab-fade-start {
+  to { --tab-fade-start: var(--fade-size); }
+}
+@keyframes ct-tab-fade-end {
+  from { --tab-fade-end: var(--fade-size); }
+}
 
 .tab-btn {
   display: inline-flex;
@@ -512,12 +544,12 @@ body {
   overflow: hidden;
 }
 .inline-input-wrap input {
-  width: 74px;
+  width: 78px;
   border: none;
   background: transparent;
   color: var(--text);
   padding: 0.45rem 0.5rem;
-  font-size: 0.85rem;
+  font-size: 16px;
   outline: none;
 }
 .inline-input-wrap span {
@@ -536,7 +568,8 @@ body {
   width: 100%;
   accent-color: var(--primary);
   cursor: pointer;
-  height: 6px;
+  min-height: 28px;
+  padding: 10px 0;
 }
 
 .preset-row {
@@ -546,7 +579,8 @@ body {
   margin-top: 0.55rem;
 }
 .preset-chip {
-  padding: 0.28rem 0.6rem;
+  padding: 0.4rem 0.65rem;
+  min-height: 36px;
   border-radius: 6px;
   border: 1px solid transparent;
   background: var(--surface-alt);
@@ -567,17 +601,28 @@ body {
 .toggle-row {
   display: flex;
   flex-wrap: wrap;
-  gap: 1.1rem;
+  gap: 0.75rem 1.1rem;
   margin: 0.5rem 0 1.25rem;
 }
 .toggle-item {
   display: inline-flex;
   align-items: center;
   gap: 0.5rem;
+  min-height: 36px;
+  padding: 0.2rem 0;
   font-size: 0.82rem;
   font-weight: 500;
   cursor: pointer;
   user-select: none;
+}
+.toggle-item-locked {
+  cursor: default;
+  opacity: 0.88;
+}
+.toggle-note {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  font-weight: 400;
 }
 .toggle-item input { display: none; }
 .toggle-track {
@@ -587,6 +632,7 @@ body {
   background: var(--border-strong);
   position: relative;
   transition: background 0.2s;
+  flex-shrink: 0;
 }
 .toggle-track::after {
   content: '';
@@ -940,9 +986,9 @@ body {
     font-size: 0.79rem;
   }
   .inline-input-wrap input {
-    width: 64px;
+    width: 68px;
     padding: 0.4rem 0.45rem;
-    font-size: 0.8rem;
+    font-size: 16px;
   }
 
   .preset-row {
@@ -951,12 +997,12 @@ body {
     gap: 0.35rem;
   }
   .preset-chip {
-    padding: 0.35rem 0.25rem;
-    font-size: 0.7rem;
+    padding: 0.38rem 0.3rem;
+    min-height: 36px;
+    font-size: 0.72rem;
+    line-height: 1.25;
     text-align: center;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
+    white-space: normal;
   }
 
   .toggle-row {
@@ -1474,7 +1520,10 @@ button, a, .pill, .tab-btn, .dropzone, summary {
 .footer-link-btn {
   background: none;
   border: none;
-  padding: 0;
+  padding: 0.35rem 0.25rem;
+  min-height: 36px;
+  display: inline-flex;
+  align-items: center;
   font: inherit;
   font-weight: 600;
   color: var(--primary);
@@ -2177,10 +2226,11 @@ body.app-closed .privacy-footer {
 }
 
 #ai-setup-modal #ai-setup-dont-ask {
+  display: inline-block;
   appearance: auto;
   -webkit-appearance: checkbox;
-  width: 16px;
-  height: 16px;
+  width: 18px;
+  height: 18px;
   margin: 0;
   accent-color: var(--primary);
   flex-shrink: 0;

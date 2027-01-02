@@ -3,12 +3,25 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <meta name="theme-color" content="#2563eb" />
+  <meta name="theme-color" content="#2563eb" id="meta-theme-color" />
+  <meta name="theme-color" content="#0f172a" media="(prefers-color-scheme: dark)" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+  <meta name="apple-mobile-web-app-title" content="Convertools7" />
   <meta name="description" content="Kompresi dan konversi Gambar, Pasfoto AI, PDF, Word, dan PowerPoint 100% lokal di browser tanpa upload ke server." />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Convertools7 — Konversi &amp; Kompresi File Lokal" />
+  <meta property="og:description" content="Kompresi dan konversi Gambar, Pasfoto AI, PDF, Word, dan PowerPoint 100% lokal di browser tanpa upload ke server." />
+  <meta property="og:image" content="https://convertools-seven.vercel.app/icons/icon-512.png" />
+  <meta name="twitter:card" content="summary" />
+  <meta name="twitter:title" content="Convertools7 — Konversi &amp; Kompresi File Lokal" />
+  <meta name="twitter:description" content="Kompresi dan konversi Gambar, Pasfoto AI, PDF, Word, dan PowerPoint 100% lokal di browser." />
   <title>Convertools7 — Konversi &amp; Kompresi File Lokal</title>
   <link rel="manifest" href="./manifest.json" />
-  <link rel="icon" type="image/png" href="./icons/icon-192.png" />
-  <link rel="apple-touch-icon" href="./icons/icon-192.png" />
+  <link rel="icon" href="./favicon.ico" sizes="any" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png" />
+  <link rel="apple-touch-icon" sizes="192x192" href="./icons/icon-192.png" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
@@ -150,17 +163,17 @@
                 <button type="button" class="pill" data-width="1280">HD (1280px)</button>
                 <button type="button" class="pill" data-width="custom">Custom</button>
                 <div class="inline-input-wrap hidden" id="img-custom-wrap">
-                  <input type="number" id="img-custom-width" value="1280" min="50" max="10000" />
+                  <input type="number" id="img-custom-width" value="1280" min="50" max="10000" aria-label="Lebar gambar custom dalam piksel" />
                   <span>px</span>
                 </div>
               </div>
             </div>
 
             <div class="toggle-row">
-              <label class="toggle-item">
-                <input type="checkbox" id="img-strip-exif" checked />
+              <label class="toggle-item toggle-item-locked" title="Pemrosesan gambar di browser (Canvas) selalu menghapus metadata EXIF demi privasi lokal.">
+                <input type="checkbox" id="img-strip-exif" checked disabled />
                 <span class="toggle-track"></span>
-                <span>Hapus metadata (EXIF)</span>
+                <span>Hapus metadata (EXIF) <small class="toggle-note">(otomatis)</small></span>
               </label>
               <label class="toggle-item">
                 <input type="checkbox" id="img-keep-alpha" checked />
@@ -282,12 +295,12 @@
                 </div>
                 <div class="pf-custom-dim hidden" id="pf-custom-dim">
                   <div class="inline-input-wrap">
-                    <input type="number" id="pf-custom-w" value="3.5" min="1" max="20" step="0.1" />
+                    <input type="number" id="pf-custom-w" value="3.5" min="1" max="20" step="0.1" aria-label="Lebar pasfoto custom dalam sentimeter" />
                     <span>cm (L)</span>
                   </div>
                   <span class="pf-times">&times;</span>
                   <div class="inline-input-wrap">
-                    <input type="number" id="pf-custom-h" value="4.5" min="1" max="25" step="0.1" />
+                    <input type="number" id="pf-custom-h" value="4.5" min="1" max="25" step="0.1" aria-label="Tinggi pasfoto custom dalam sentimeter" />
                     <span>cm (T)</span>
                   </div>
                 </div>
@@ -650,7 +663,7 @@
               <div class="empty-icon">
                 <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
               </div>
-              <p>Pilih mode PDF, unggah file, lalu klik <strong>Proses PDF</strong>.</p>
+              <p>Pilih mode PDF, unggah file, lalu klik <strong id="pdf-empty-action-label">Kompres PDF</strong>.</p>
             </div>
 
             <div id="pdf-result-body" class="hidden">

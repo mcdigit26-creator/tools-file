@@ -1,6 +1,7 @@
 {
   "name": "Convertools7",
   "short_name": "Convertools7",
+  "lang": "id",
   "description": "Kompresi dan konversi Gambar, PDF, Word (DOCX), dan PowerPoint (PPTX) 100% offline di browser.",
   "start_url": "./index.html",
   "scope": "./",
@@ -12,13 +13,25 @@
       "src": "./icons/icon-192.png",
       "sizes": "192x192",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "maskable"
     },
     {
       "src": "./icons/icon-512.png",
       "sizes": "512x512",
       "type": "image/png",
-      "purpose": "any maskable"
+      "purpose": "any"
+    },
+    {
+      "src": "./icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

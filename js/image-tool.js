@@ -116,7 +116,13 @@
     let h = currentImgObj.height;
     let maxW = 0;
     if (selectedResize === 'custom') {
-      maxW = parseInt(customWidthInput.value, 10) || 0;
+      const raw = customWidthInput.value.trim();
+      maxW = parseInt(raw, 10);
+      if (!raw || Number.isNaN(maxW) || maxW < 50 || maxW > 10000) {
+        FT.toast('Lebar custom harus antara 50–10000 px.');
+        customWidthInput.focus();
+        return;
+      }
     } else {
       maxW = parseInt(selectedResize, 10) || 0;
     }
@@ -148,14 +154,23 @@
       outUrl = URL.createObjectURL(blob);
 
       const actualType = blob.type || selectedFormat;
+      const requestedExt = selectedFormat.split('/')[1].replace('jpeg', 'jpg').toUpperCase();
       const ext = actualType.split('/')[1].replace('jpeg', 'jpg');
       const fmtUpper = ext.toUpperCase();
+      const formatFallback = actualType !== selectedFormat;
       const baseName = currentFile.name.replace(/\.[^/.]+$/, '');
 
-      savingsBanner.innerHTML = FT.savingsText(currentFile.size, blob.size);
+      if (formatFallback) {
+        savingsBanner.innerHTML = `&#9888; Browser ini belum mendukung ekspor <strong>${requestedExt}</strong>, hasil disimpan sebagai <strong>${fmtUpper}</strong>. Coba pilih WebP atau JPG.`;
+        FT.toast(`Browser belum mendukung ekspor ${requestedExt}. Disimpan sebagai ${fmtUpper}.`);
+      } else {
+        savingsBanner.innerHTML = FT.savingsText(currentFile.size, blob.size);
+      }
       statOrig.textContent = FT.formatBytes(currentFile.size);
       statNew.textContent = FT.formatBytes(blob.size);
-      statFmt.textContent = `${fmtUpper} (${w} × ${h} px)`;
+      statFmt.textContent = formatFallback
+        ? `${fmtUpper} (fallback ${requestedExt}) • ${w} × ${h} px`
+        : `${fmtUpper} (${w} × ${h} px)`;
 
       prevOrig.src = origUrl;
       prevNew.src = outUrl;
@@ -182,23 +197,41 @@
     origDimPill.textContent = 'Asli';
   });
 
+  async function toPngBlob(blob) {
+    if (blob.type === 'image/png') return blob;
+    const decoded = FT.decodeImage ? await FT.decodeImage(blob) : await createImageBitmap(blob);
+    const c = document.createElement('canvas');
+    c.width = decoded.width;
+    c.height = decoded.height;
+    c.getContext('2d').drawImage(decoded.source || decoded, 0, 0);
+    if (typeof decoded.close === 'function') decoded.close();
+    const pngBlob = await new Promise(res => c.toBlob(res, 'image/png'));
+    c.width = 0;
+    c.height = 0;
+    if (!pngBlob) throw new Error('Gagal mengonversi gambar ke PNG.');
+    return pngBlob;
+  }
+
   copyBtn.addEventListener('click', async () => {
     if (!outBlob) return;
+    if (!navigator.clipboard || typeof ClipboardItem === 'undefined') {
+      FT.toast('Browser tidak mendukung salin gambar langsung.');
+      return;
+    }
     try {
-      // Clipboard API requires image/png in most browsers
-      let blobToCopy = outBlob;
-      if (outBlob.type !== 'image/png') {
-        const bmp = await createImageBitmap(outBlob);
-        const c = document.createElement('canvas');
-        c.width = bmp.width;
-        c.height = bmp.height;
-        c.getContext('2d').drawImage(bmp, 0, 0);
-        blobToCopy = await new Promise(res => c.toBlob(res, 'image/png'));
-      }
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blobToCopy })]);
+      // Kirim Promise<Blob> langsung agar Safari/WebKit mempertahankan user-gesture activation
+      await navigator.clipboard.write([
+        new ClipboardItem({ 'image/png': toPngBlob(outBlob) })
+      ]);
       FT.toast('Gambar berhasil disalin ke clipboard!');
-    } catch (err) {
-      FT.toast('Browser tidak mengizinkan salin gambar langsung.');
+    } catch (_) {
+      try {
+        const pngBlob = await toPngBlob(outBlob);
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+        FT.toast('Gambar berhasil disalin ke clipboard!');
+      } catch (err) {
+        FT.toast('Browser tidak mengizinkan salin gambar langsung.');
+      }
     }
   });
 })();

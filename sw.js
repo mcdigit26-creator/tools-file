@@ -1,14 +1,21 @@
-const CACHE_NAME = 'convertools7-v64';
+const CACHE_NAME = 'convertools7-v65';
 const LOCAL_ASSETS = [
   './',
   './index.html',
   './style.css',
   './manifest.json',
+  './favicon.ico',
+  './icons/icon-192.png',
+  './icons/icon-512.png',
+  './js/svg-canvas-fix.js',
   './js/app.js',
   './js/image-tool.js',
+  './js/pasfoto-tool.js',
   './js/pdf-tool.js',
+  './js/pdf-preview-addon.js',
+  './js/pdf-split-addon.js',
   './js/office-tool.js',
-  './js/pasfoto-tool.js'
+  './js/office-preview-addon.js'
 ];
 
 const CDN_ORIGINS = [
@@ -26,7 +33,13 @@ self.addEventListener('install', event => {
     caches.open(CACHE_NAME).then(cache => {
       return Promise.allSettled(
         LOCAL_ASSETS.map(url => cache.add(url))
-      );
+      ).then(results => {
+        results.forEach((res, idx) => {
+          if (res.status === 'rejected') {
+            console.warn('[SW] Gagal precache:', LOCAL_ASSETS[idx], res.reason);
+          }
+        });
+      });
     })
   );
 });

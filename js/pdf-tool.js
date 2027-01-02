@@ -92,6 +92,8 @@
       dropSub.textContent = 'Bisa menambah file bertahap';
       processLabel.textContent = 'Gabungkan PDF';
     }
+    const emptyActionLabel = document.getElementById('pdf-empty-action-label');
+    if (emptyActionLabel) emptyActionLabel.textContent = processLabel.textContent;
   }
 
   modePills.forEach(p => {
@@ -310,16 +312,19 @@
       totalOrig += f.size;
       setProgress(((i + 1) / files.length) * 85, `Menambahkan gambar ${i + 1} dari ${files.length}...`);
 
-      // Normalisasi via canvas ke JPEG agar WebP/AVIF/PNG semua kompatibel dengan pdf-lib
-      const bmp = await createImageBitmap(f);
+      // Normalisasi via canvas ke JPEG agar WebP/AVIF/PNG semua kompatibel dengan pdf-lib & iOS Safari lama
+      const decoded = await FT.decodeImage(f);
       const c = document.createElement('canvas');
-      c.width = bmp.width;
-      c.height = bmp.height;
+      c.width = decoded.width;
+      c.height = decoded.height;
       const ctx = c.getContext('2d');
       ctx.fillStyle = '#ffffff';
       ctx.fillRect(0, 0, c.width, c.height);
-      ctx.drawImage(bmp, 0, 0);
+      ctx.drawImage(decoded.source, 0, 0);
+      if (typeof decoded.close === 'function') decoded.close();
       const jpgBytes = await fetch(c.toDataURL('image/jpeg', 0.9)).then(r => r.arrayBuffer());
+      c.width = 0;
+      c.height = 0;
       const img = await outDoc.embedJpg(jpgBytes);
 
       if (pageSize === 'a4') {
