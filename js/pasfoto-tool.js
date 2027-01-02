@@ -60,6 +60,20 @@
   const rotateZeroBtn = document.getElementById('pf-rotate-zero');
   const mirrorBtn = document.getElementById('pf-mirror-btn');
 
+  const brightSlider = document.getElementById('pf-brightness');
+  const brightVal = document.getElementById('pf-brightness-val');
+  const brightBadge = document.getElementById('pf-brightness-badge');
+  const contrastSlider = document.getElementById('pf-contrast');
+  const contrastVal = document.getElementById('pf-contrast-val');
+  const contrastBadge = document.getElementById('pf-contrast-badge');
+  const satSlider = document.getElementById('pf-saturation');
+  const satVal = document.getElementById('pf-saturation-val');
+  const satBadge = document.getElementById('pf-saturation-badge');
+  const sharpSlider = document.getElementById('pf-sharpness');
+  const sharpVal = document.getElementById('pf-sharpness-val');
+  const sharpBadge = document.getElementById('pf-sharpness-badge');
+  const resetAdjustBtn = document.getElementById('pf-reset-adjust');
+
   const undoBtn = document.getElementById('pf-undo-btn');
   const redoBtn = document.getElementById('pf-redo-btn');
   const pfSection = document.getElementById('img-sub-pasfoto');
@@ -70,7 +84,17 @@
   const MAX_HISTORY = 40;
 
   function getEditorSnapshot() {
-    return { zoom, offsetX, offsetY, rotateDeg, isMirrored };
+    return {
+      zoom,
+      offsetX,
+      offsetY,
+      rotateDeg,
+      isMirrored,
+      brightness,
+      contrast,
+      saturation,
+      sharpness
+    };
   }
 
   function updateHistoryButtons() {
@@ -88,7 +112,11 @@
       current.offsetX === snap.offsetX &&
       current.offsetY === snap.offsetY &&
       current.rotateDeg === snap.rotateDeg &&
-      current.isMirrored === snap.isMirrored
+      current.isMirrored === snap.isMirrored &&
+      current.brightness === snap.brightness &&
+      current.contrast === snap.contrast &&
+      current.saturation === snap.saturation &&
+      current.sharpness === snap.sharpness
     ) {
       return;
     }
@@ -112,11 +140,16 @@
     offsetY = snap.offsetY;
     rotateDeg = snap.rotateDeg;
     isMirrored = snap.isMirrored;
+    brightness = snap.brightness ?? 0;
+    contrast = snap.contrast ?? 0;
+    saturation = snap.saturation ?? 0;
+    sharpness = snap.sharpness ?? 0;
     zoomSlider.value = Math.round(zoom * 100);
     zoomVal.textContent = `${Math.round(zoom * 100)}%`;
     rotateSlider.value = rotateDeg;
     rotateVal.textContent = `${rotateDeg}°`;
     mirrorBtn.classList.toggle('active', isMirrored);
+    syncAdjustUI();
     renderEditor();
     updateHistoryButtons();
   }
@@ -204,6 +237,12 @@
   let rotateDeg = 0;
   let isMirrored = false;
 
+  let brightness = 0; // -50..50
+  let contrast = 0;   // -50..50
+  let saturation = 0; // -100..100
+  let sharpness = 0;  // 0..100
+  let adjustRafId = null;
+
   let outputLayout = 'single'; // single | 4r | a4
   let photoCountMode = 'auto';
   let gapMm = 4;
@@ -215,6 +254,102 @@
   let dragStartY = 0;
   let startOffsetX = 0;
   let startOffsetY = 0;
+
+  function formatSignedPct(val, showPlusForZero = false) {
+    const n = Math.round(Number(val) || 0);
+    if (n > 0) return `+${n}%`;
+    if (n === 0 && showPlusForZero) return '+0%';
+    return `${n}%`;
+  }
+
+  function syncAdjustUI() {
+    if (brightSlider) brightSlider.value = String(brightness);
+    if (brightVal) brightVal.textContent = formatSignedPct(brightness);
+    if (brightBadge) brightBadge.textContent = formatSignedPct(brightness, true);
+
+    if (contrastSlider) contrastSlider.value = String(contrast);
+    if (contrastVal) contrastVal.textContent = formatSignedPct(contrast);
+    if (contrastBadge) contrastBadge.textContent = formatSignedPct(contrast);
+
+    if (satSlider) satSlider.value = String(saturation);
+    if (satVal) satVal.textContent = formatSignedPct(saturation);
+    if (satBadge) satBadge.textContent = formatSignedPct(saturation);
+
+    if (sharpSlider) sharpSlider.value = String(sharpness);
+    if (sharpVal) sharpVal.textContent = `${Math.round(sharpness)}%`;
+    if (sharpBadge) sharpBadge.textContent = `${Math.round(sharpness)}%`;
+  }
+
+  // Penyesuaian warna & ketajaman berbasis ImageData (100% kompatibel iOS Safari/Chrome/Firefox)
+  function applyImageAdjustments(targetCtx, w, h) {
+    const imgData = targetCtx.getImageData(0, 0, w, h);
+    const d = imgData.data;
+
+    // 1. Kecerahan, Kontras, Saturasi (lewat 1 pass cepat hanya pada piksel alpha > 0)
+    if (brightness !== 0 || contrast !== 0 || saturation !== 0) {
+      const brightFactor = 1 + (brightness / 100) * 0.9;
+      const brightLift = (brightness / 100) * 28;
+      const contrastFactor = Math.max(0.2, (100 + contrast * 1.4) / 100);
+      const satFactor = 1 + (saturation / 100);
+
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3] === 0) continue;
+
+        let r = d[i];
+        let g = d[i + 1];
+        let b = d[i + 2];
+
+        if (brightness !== 0) {
+          r = r * brightFactor + brightLift;
+          g = g * brightFactor + brightLift;
+          b = b * brightFactor + brightLift;
+        }
+        if (contrast !== 0) {
+          r = (r - 128) * contrastFactor + 128;
+          g = (g - 128) * contrastFactor + 128;
+          b = (b - 128) * contrastFactor + 128;
+        }
+        if (saturation !== 0) {
+          const gray = 0.299 * r + 0.587 * g + 0.114 * b;
+          r = gray + (r - gray) * satFactor;
+          g = gray + (g - gray) * satFactor;
+          b = gray + (b - gray) * satFactor;
+        }
+
+        d[i] = r < 0 ? 0 : r > 255 ? 255 : r;
+        d[i + 1] = g < 0 ? 0 : g > 255 ? 255 : g;
+        d[i + 2] = b < 0 ? 0 : b > 255 ? 255 : b;
+      }
+    }
+
+    // 2. Ketajaman (3x3 sharpen convolution, menjaga alpha asli)
+    if (sharpness > 0 && w > 2 && h > 2) {
+      const amount = (sharpness / 100) * 1.25;
+      const centerW = 1 + 4 * amount;
+      const src = new Uint8ClampedArray(d);
+      const rowStride = w * 4;
+
+      for (let y = 1; y < h - 1; y++) {
+        const rowOff = y * rowStride;
+        for (let x = 1; x < w - 1; x++) {
+          const idx = rowOff + x * 4;
+          if (src[idx + 3] === 0) continue;
+
+          for (let ch = 0; ch < 3; ch++) {
+            const c = src[idx + ch];
+            const up = src[idx - rowStride + ch];
+            const dn = src[idx + rowStride + ch];
+            const lf = src[idx - 4 + ch];
+            const rt = src[idx + 4 + ch];
+            const v = c * centerW - (up + dn + lf + rt) * amount;
+            d[idx + ch] = v < 0 ? 0 : v > 255 ? 255 : v;
+          }
+        }
+      }
+    }
+
+    targetCtx.putImageData(imgData, 0, 0);
+  }
 
   function getTargetPx() {
     const w = Math.max(100, Math.round(widthCm * CM_TO_PX));
@@ -252,17 +387,41 @@
       const baseScale = Math.max(w / img.width, h / img.height);
       const drawW = img.width * baseScale * zoom;
       const drawH = img.height * baseScale * zoom;
+      const hasAdjust = brightness !== 0 || contrast !== 0 || saturation !== 0 || sharpness > 0;
 
-      ctx.save();
-      ctx.translate(w / 2 + offsetX, h / 2 + offsetY);
-      if (rotateDeg !== 0) {
-        ctx.rotate((rotateDeg * Math.PI) / 180);
+      if (hasAdjust) {
+        // Render subjek di kanvas terpisah agar warna background resmi (Merah/Biru/Putih) tidak ikut berubah
+        const subjCanvas = document.createElement('canvas');
+        subjCanvas.width = w;
+        subjCanvas.height = h;
+        const sCtx = subjCanvas.getContext('2d', { willReadFrequently: true });
+        sCtx.save();
+        sCtx.translate(w / 2 + offsetX, h / 2 + offsetY);
+        if (rotateDeg !== 0) {
+          sCtx.rotate((rotateDeg * Math.PI) / 180);
+        }
+        if (isMirrored) {
+          sCtx.scale(-1, 1);
+        }
+        sCtx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+        sCtx.restore();
+
+        applyImageAdjustments(sCtx, w, h);
+        ctx.drawImage(subjCanvas, 0, 0);
+        subjCanvas.width = 0;
+        subjCanvas.height = 0;
+      } else {
+        ctx.save();
+        ctx.translate(w / 2 + offsetX, h / 2 + offsetY);
+        if (rotateDeg !== 0) {
+          ctx.rotate((rotateDeg * Math.PI) / 180);
+        }
+        if (isMirrored) {
+          ctx.scale(-1, 1);
+        }
+        ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+        ctx.restore();
       }
-      if (isMirrored) {
-        ctx.scale(-1, 1);
-      }
-      ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
-      ctx.restore();
     }
 
     // Konversi ke Hitam Putih (Grayscale) — aman di semua browser & iOS Safari
@@ -386,6 +545,11 @@
       rotateSlider.value = 0;
       rotateVal.textContent = '0°';
       mirrorBtn.classList.remove('active');
+      brightness = 0;
+      contrast = 0;
+      saturation = 0;
+      sharpness = 0;
+      syncAdjustUI();
       resetHistory();
       renderEditor();
     };
@@ -473,6 +637,49 @@
     saveHistory();
     renderEditor();
   });
+
+  // Kontrol Pengaturan Gambar (Kecerahan, Kontras, Saturasi, Ketajaman)
+  function scheduleAdjustRender() {
+    syncAdjustUI();
+    if (!origImg) return;
+    if (adjustRafId) cancelAnimationFrame(adjustRafId);
+    adjustRafId = requestAnimationFrame(() => {
+      adjustRafId = null;
+      renderEditor();
+    });
+  }
+
+  function bindAdjustSlider(sliderEl, setter) {
+    if (!sliderEl) return;
+    sliderEl.addEventListener('input', () => {
+      setter(parseFloat(sliderEl.value) || 0);
+      scheduleAdjustRender();
+    });
+    sliderEl.addEventListener('change', () => {
+      setter(parseFloat(sliderEl.value) || 0);
+      syncAdjustUI();
+      saveHistory();
+    });
+  }
+
+  bindAdjustSlider(brightSlider, (v) => { brightness = v; });
+  bindAdjustSlider(contrastSlider, (v) => { contrast = v; });
+  bindAdjustSlider(satSlider, (v) => { saturation = v; });
+  bindAdjustSlider(sharpSlider, (v) => { sharpness = v; });
+
+  if (resetAdjustBtn) {
+    resetAdjustBtn.addEventListener('click', () => {
+      brightness = 0;
+      contrast = 0;
+      saturation = 0;
+      sharpness = 0;
+      syncAdjustUI();
+      saveHistory();
+      renderEditor();
+      FT.toast('Pengaturan gambar direset!');
+    });
+  }
+  syncAdjustUI();
 
   // Catat riwayat saat selesai menggeser slider atau menggeser foto
   zoomSlider.addEventListener('change', saveHistory);
