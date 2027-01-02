@@ -519,6 +519,56 @@
                   <div class="progress-bar"><div id="pf-ai-progress-fill" class="progress-fill"></div></div>
                   <p id="pf-ai-progress-text" class="progress-text">Menyiapkan model AI...</p>
                 </div>
+
+                <!-- Kontrol Tepi & Kekuatan Hapus Background (Real-time tanpa ulangi AI) -->
+                <div class="pf-adjust-box pf-bg-refine-box" id="pf-bg-refine-box">
+                  <div class="pf-adjust-title pf-bg-refine-title">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                      <line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/>
+                      <line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/>
+                      <line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/>
+                      <line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>
+                    </svg>
+                    <span>Kontrol Kekuatan &amp; Tepi Background</span>
+                  </div>
+                  <p class="hint-text pf-bg-refine-hint" id="pf-bg-refine-hint">
+                    Atur real-time tanpa ulangi proses AI. Naikkan <strong>Proteksi Badan</strong> jika bahu, baju, atau hijab terlihat tembus.
+                  </p>
+
+                  <div class="pf-bg-preset-row" id="pf-bg-refine-presets" role="group" aria-label="Preset tepi background">
+                    <button type="button" class="pf-refine-preset" data-strength="20" data-protect="85" data-smooth="40">Aman Badan</button>
+                    <button type="button" class="pf-refine-preset active" data-strength="45" data-protect="60" data-smooth="35">Seimbang</button>
+                    <button type="button" class="pf-refine-preset" data-strength="75" data-protect="30" data-smooth="20">Tepi Ketat</button>
+                  </div>
+
+                  <div class="pf-adjust-row pf-bg-refine-row">
+                    <label for="pf-bg-strength" class="pf-adjust-label">
+                      <span>Kekuatan Hapus</span>
+                    </label>
+                    <input type="range" id="pf-bg-strength" class="range-slider" min="0" max="100" value="45" />
+                    <span class="pf-adjust-badge" id="pf-bg-strength-val">45%</span>
+                  </div>
+
+                  <div class="pf-adjust-row pf-bg-refine-row">
+                    <label for="pf-bg-protect" class="pf-adjust-label">
+                      <span>Proteksi Badan</span>
+                    </label>
+                    <input type="range" id="pf-bg-protect" class="range-slider" min="0" max="100" value="60" />
+                    <span class="pf-adjust-badge" id="pf-bg-protect-val">60%</span>
+                  </div>
+
+                  <div class="pf-adjust-row pf-bg-refine-row">
+                    <label for="pf-bg-smooth" class="pf-adjust-label">
+                      <span>Kehalusan Tepi</span>
+                    </label>
+                    <input type="range" id="pf-bg-smooth" class="range-slider" min="0" max="100" value="35" />
+                    <span class="pf-adjust-badge" id="pf-bg-smooth-val">35%</span>
+                  </div>
+
+                  <button type="button" id="pf-bg-refine-reset" class="btn-outline btn-sm pf-reset-adjust-btn">
+                    &#8634; Reset ke Seimbang
+                  </button>
+                </div>
               </div>
 
               <button type="button" id="pf-generate-btn" class="btn-primary btn-lg" disabled>

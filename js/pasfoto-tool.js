@@ -40,6 +40,14 @@
   const aiProgWrap = document.getElementById('pf-ai-progress-wrap');
   const aiProgFill = document.getElementById('pf-ai-progress-fill');
   const aiProgText = document.getElementById('pf-ai-progress-text');
+  const bgStrengthSlider = document.getElementById('pf-bg-strength');
+  const bgStrengthVal = document.getElementById('pf-bg-strength-val');
+  const bgProtectSlider = document.getElementById('pf-bg-protect');
+  const bgProtectVal = document.getElementById('pf-bg-protect-val');
+  const bgSmoothSlider = document.getElementById('pf-bg-smooth');
+  const bgSmoothVal = document.getElementById('pf-bg-smooth-val');
+  const bgRefinePresets = document.querySelectorAll('#pf-bg-refine-presets .pf-refine-preset');
+  const bgRefineResetBtn = document.getElementById('pf-bg-refine-reset');
   const colorModePills = document.querySelectorAll('#pf-colormode-pills .pill');
 
   const zoomSlider = document.getElementById('pf-zoom');
@@ -162,12 +170,28 @@
   // State
   let currentFile = null;
   let origImg = null;
-  let cutoutImg = null; // Cached transparent PNG from ONNX/Imgly
+  let rawCutoutCanvas = null; // Raw transparent cutout before edge refinement (for instant real-time re-tuning)
+  let cutoutImg = null; // Refined transparent canvas cached for preview & export
   let origUrl = null;
   let cutoutUrl = null;
   let outUrl = null;
   let imglyModule = null;
   let isAiRunning = false;
+  let refineRafId = null;
+
+  const BG_REFINE_KEY = 'ct7_pf_bg_refine';
+  const BG_REFINE_DEFAULT = { strength: 45, protect: 60, smooth: 35 };
+  let bgRefine = { ...BG_REFINE_DEFAULT };
+  try {
+    const saved = JSON.parse(localStorage.getItem(BG_REFINE_KEY) || 'null');
+    if (saved && typeof saved === 'object') {
+      bgRefine = {
+        strength: Math.min(100, Math.max(0, Number(saved.strength ?? BG_REFINE_DEFAULT.strength))),
+        protect: Math.min(100, Math.max(0, Number(saved.protect ?? BG_REFINE_DEFAULT.protect))),
+        smooth: Math.min(100, Math.max(0, Number(saved.smooth ?? BG_REFINE_DEFAULT.smooth)))
+      };
+    }
+  } catch (_) {}
 
   let widthCm = 3;
   let heightCm = 4;
@@ -333,6 +357,7 @@
       return;
     }
     currentFile = file;
+    if (rawCutoutCanvas) { rawCutoutCanvas.width = 0; rawCutoutCanvas.height = 0; rawCutoutCanvas = null; }
     cutoutImg = null;
     if (cutoutUrl) { URL.revokeObjectURL(cutoutUrl); cutoutUrl = null; }
     if (origUrl) URL.revokeObjectURL(origUrl);
@@ -543,8 +568,48 @@
     throw lastErr || new Error('Gagal memuat library AI ONNX. Pastikan koneksi internet aktif saat pertama kali.');
   }
 
-  // Haluskan tepi alpha (anti-halo) pada area rambut sebelum ditempel ke background merah/biru
-  function refineCutoutEdges(imgOrCanvas, strength = 0.45) {
+  // Haluskan tepi alpha (anti-halo) & lindungi area badan/hijab/baju agar tidak tembus
+  function refineCutoutEdges(imgOrCanvas, opts = {}) {
+    const strengthPct = Math.min(100, Math.max(0, Number(opts.strength ?? BG_REFINE_DEFAULT.strength)));
+    const protectPct = Math.min(100, Math.max(0, Number(opts.protect ?? BG_REFINE_DEFAULT.protect)));
+    const smoothPct = Math.min(100, Math.max(0, Number(opts.smooth ?? BG_REFINE_DEFAULT.smooth)));
+
+    const s = strengthPct / 100; // 0..1: seberapa agresif latar/halo tipis dihapus
+    const p = protectPct / 100;  // 0..1: seberapa kuat area badan/baju/hijab dipadatkan (anti-tembus)
+    const f = smoothPct / 100;   // 0..1: lebar transisi halus di tepi objek
+
+    // Rentang smoothstep [lowEdge, highEdge] dalam skala 0..1
+    const lowBase = 0.02 + s * 0.36;    // 0.02 (0%) .. 0.38 (100%)
+    const highBase = 0.96 - p * 0.62;   // 0.96 (0%) .. 0.34 (100%)
+    const mid = (lowBase + highBase) * 0.5;
+    const minHalf = 0.02 + f * 0.22;
+    let lowEdge = Math.min(lowBase, mid - minHalf);
+    let highEdge = Math.max(highBase, mid + minHalf);
+    lowEdge = Math.max(0, Math.min(0.85, lowEdge));
+    highEdge = Math.max(lowEdge + 0.02, Math.min(1, highEdge));
+
+    // Precompute 256-entry alpha lookup table (sangat cepat & real-time)
+    const lut = new Uint8Array(256);
+    const invSpan = 1 / (highEdge - lowEdge);
+    for (let i = 0; i < 256; i++) {
+      const norm = i / 255;
+      let out;
+      if (norm <= lowEdge) {
+        out = 0;
+      } else if (norm >= highEdge) {
+        out = 1;
+      } else {
+        const t = (norm - lowEdge) * invSpan;
+        out = t * t * (3 - 2 * t); // cubic smoothstep
+      }
+      // Saat proteksi badan tinggi, angkat sedikit alpha rendah-menengah agar tidak mudah tembus
+      if (p > 0.5 && norm > 0.12 && norm < highEdge) {
+        const boost = (p - 0.5) * 2;
+        out = Math.min(1, out + (1 - out) * boost * 0.35 * norm);
+      }
+      lut[i] = Math.round(out * 255);
+    }
+
     const w = imgOrCanvas.width;
     const h = imgOrCanvas.height;
     const c = document.createElement('canvas');
@@ -555,32 +620,108 @@
 
     const imgData = ctx.getImageData(0, 0, w, h);
     const d = imgData.data;
+    const haloDim = 1 - (0.18 * s);
 
     for (let i = 0; i < d.length; i += 4) {
       const a = d[i + 3];
       if (a === 0 || a === 255) continue;
 
-      const norm = a / 255;
-      let adjusted = norm;
-      if (norm < 0.25) {
-        adjusted = norm * (1 - strength);
-      } else if (norm > 0.85) {
-        adjusted = Math.min(1, norm + (1 - norm) * 0.35);
-      }
-      d[i + 3] = Math.round(adjusted * 255);
+      const newA = lut[a];
+      d[i + 3] = newA;
 
-      // Sedikit gelapkan piksel semi-transparan agar sisa warna latar terang tidak menyala
-      if (norm < 0.65) {
-        const dim = 1 - (0.18 * strength);
-        d[i] = Math.round(d[i] * dim);
-        d[i + 1] = Math.round(d[i + 1] * dim);
-        d[i + 2] = Math.round(d[i + 2] * dim);
+      // Gelapkan sangat tipis hanya pada piksel tepi yang masih semi-transparan agar halo latar tidak menyala
+      // (Jangan gelapkan area bahu/hijab yang sudah dipulihkan jadi solid oleh Proteksi Badan!)
+      if (newA > 0 && newA < 178) {
+        d[i] = Math.round(d[i] * haloDim);
+        d[i + 1] = Math.round(d[i + 1] * haloDim);
+        d[i + 2] = Math.round(d[i + 2] * haloDim);
       }
     }
 
     ctx.putImageData(imgData, 0, 0);
     return c;
   }
+
+  function saveBgRefine() {
+    try { localStorage.setItem(BG_REFINE_KEY, JSON.stringify(bgRefine)); } catch (_) {}
+  }
+
+  function syncBgRefineUI() {
+    if (bgStrengthSlider) bgStrengthSlider.value = String(bgRefine.strength);
+    if (bgStrengthVal) bgStrengthVal.textContent = `${bgRefine.strength}%`;
+    if (bgProtectSlider) bgProtectSlider.value = String(bgRefine.protect);
+    if (bgProtectVal) bgProtectVal.textContent = `${bgRefine.protect}%`;
+    if (bgSmoothSlider) bgSmoothSlider.value = String(bgRefine.smooth);
+    if (bgSmoothVal) bgSmoothVal.textContent = `${bgRefine.smooth}%`;
+    bgRefinePresets.forEach(btn => {
+      const match =
+        parseInt(btn.dataset.strength, 10) === bgRefine.strength &&
+        parseInt(btn.dataset.protect, 10) === bgRefine.protect &&
+        parseInt(btn.dataset.smooth, 10) === bgRefine.smooth;
+      btn.classList.toggle('active', match);
+    });
+  }
+
+  function applyCutoutRefinement() {
+    if (!rawCutoutCanvas) return;
+    if (cutoutImg && cutoutImg !== rawCutoutCanvas) {
+      cutoutImg.width = 0;
+      cutoutImg.height = 0;
+    }
+    cutoutImg = refineCutoutEdges(rawCutoutCanvas, bgRefine);
+    renderEditor();
+  }
+
+  function scheduleBgRefinement() {
+    saveBgRefine();
+    syncBgRefineUI();
+    if (!rawCutoutCanvas) return;
+    if (refineRafId) cancelAnimationFrame(refineRafId);
+    refineRafId = requestAnimationFrame(() => {
+      refineRafId = null;
+      applyCutoutRefinement();
+    });
+  }
+
+  if (bgStrengthSlider) {
+    bgStrengthSlider.addEventListener('input', () => {
+      bgRefine.strength = parseInt(bgStrengthSlider.value, 10);
+      scheduleBgRefinement();
+    });
+  }
+  if (bgProtectSlider) {
+    bgProtectSlider.addEventListener('input', () => {
+      bgRefine.protect = parseInt(bgProtectSlider.value, 10);
+      scheduleBgRefinement();
+    });
+  }
+  if (bgSmoothSlider) {
+    bgSmoothSlider.addEventListener('input', () => {
+      bgRefine.smooth = parseInt(bgSmoothSlider.value, 10);
+      scheduleBgRefinement();
+    });
+  }
+  bgRefinePresets.forEach(btn => {
+    btn.addEventListener('click', () => {
+      bgRefine = {
+        strength: parseInt(btn.dataset.strength, 10),
+        protect: parseInt(btn.dataset.protect, 10),
+        smooth: parseInt(btn.dataset.smooth, 10)
+      };
+      scheduleBgRefinement();
+      if (rawCutoutCanvas) {
+        FT.toast(`Preset "${btn.textContent.trim()}" diterapkan!`);
+      }
+    });
+  });
+  if (bgRefineResetBtn) {
+    bgRefineResetBtn.addEventListener('click', () => {
+      bgRefine = { ...BG_REFINE_DEFAULT };
+      scheduleBgRefinement();
+      FT.toast('Kontrol tepi background direset ke Seimbang.');
+    });
+  }
+  syncBgRefineUI();
 
   // Perkecil dimensi foto sementara sebelum diproses AI agar RAM iPhone tidak jebol
   async function downscaleForAI(file, maxSide = 1024) {
@@ -814,11 +955,22 @@
         img.src = cutoutUrl;
       });
 
-      // Proses anti-halo sekali saja; ganti warna Merah/Biru/Putih tetap instan
-      cutoutImg = refineCutoutEdges(rawCutout, 0.45);
-      // Bebaskan URL sementara setelah gambar selesai disalin ke kanvas cutout
+      // Simpan cutout mentah AI sekali agar slider Kekuatan/Proteksi/Kehalusan bekerja real-time tanpa ulangi AI
+      if (rawCutoutCanvas) {
+        rawCutoutCanvas.width = 0;
+        rawCutoutCanvas.height = 0;
+      }
+      rawCutoutCanvas = document.createElement('canvas');
+      rawCutoutCanvas.width = rawCutout.naturalWidth || rawCutout.width;
+      rawCutoutCanvas.height = rawCutout.naturalHeight || rawCutout.height;
+      rawCutoutCanvas.getContext('2d').drawImage(rawCutout, 0, 0);
+
+      // Bebaskan URL sementara setelah gambar selesai disalin ke kanvas cutout mentah
       URL.revokeObjectURL(cutoutUrl);
       cutoutUrl = null;
+
+      // Terapkan pengaturan Kekuatan Hapus, Proteksi Badan, dan Kehalusan Tepi saat ini
+      applyCutoutRefinement();
 
       // Jika warna masih 'original', otomatis pilih Merah agar perubahan langsung terlihat
       if (bgColor === 'original') {
@@ -830,7 +982,7 @@
 
       statusBadge.innerHTML = '&#10004; Background AI dihapus';
       removeBgLabel.textContent = 'Background Dihapus (Ulangi AI)';
-      aiHint.textContent = 'Background berhasil dihapus! Klik warna Merah, Biru, Putih, atau Custom untuk ganti warna secara instan.';
+      aiHint.textContent = 'Background berhasil dihapus! Geser Kontrol Kekuatan & Tepi di bawah jika bahu/hijab terlihat tembus atau ada sisa halo.';
       renderEditor();
       FT.toast('Background berhasil dihapus!');
     } catch (err) {

@@ -2326,3 +2326,53 @@ body.app-closed .privacy-footer {
     order: 2;
   }
 }
+
+/* KONTROL KEKUATAN & TEPI BACKGROUND AI PASFOTO */
+.pf-bg-refine-box {
+  margin: 0.85rem 0 0;
+}
+.pf-bg-refine-title {
+  margin-bottom: 0.35rem;
+}
+.pf-bg-refine-hint {
+  margin: 0 0 0.7rem;
+  line-height: 1.4;
+}
+.pf-bg-preset-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.4rem;
+  margin-bottom: 0.8rem;
+}
+.pf-refine-preset {
+  padding: 0.42rem 0.4rem;
+  min-height: 38px;
+  border-radius: 8px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  line-height: 1.25;
+  text-align: center;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+}
+.pf-refine-preset:hover {
+  border-color: var(--primary);
+  color: var(--text);
+}
+.pf-refine-preset.active {
+  background: var(--primary-soft);
+  border-color: var(--primary);
+  color: var(--primary);
+}
+.pf-bg-refine-row {
+  grid-template-columns: 118px 1fr 46px;
+}
+@media (max-width: 580px) {
+  .pf-bg-refine-row {
+    grid-template-columns: 1fr 46px;
+  }
+}
