@@ -100,6 +100,30 @@ window.FileTools = window.FileTools || {};
     });
   };
 
+  FT.revealResult = function (el, alwaysScroll = false) {
+    if (!el) return;
+    if (!alwaysScroll && window.innerWidth > 900) return;
+    const target = el.closest('.result-card') || el;
+    setTimeout(() => {
+      try {
+        target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } catch (_) {
+        target.scrollIntoView(true);
+      }
+    }, 60);
+  };
+
+  function syncTopbarHeight() {
+    const tb = document.querySelector('.topbar');
+    if (tb) {
+      const h = Math.ceil(tb.getBoundingClientRect().height);
+      document.documentElement.style.setProperty('--topbar-h', `${h}px`);
+    }
+  }
+  syncTopbarHeight();
+  window.addEventListener('resize', syncTopbarHeight, { passive: true });
+  window.addEventListener('load', syncTopbarHeight);
+
   // Service Worker Registration
   if ('serviceWorker' in navigator) {
     window.addEventListener('load', () => {

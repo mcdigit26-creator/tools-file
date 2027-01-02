@@ -4907,6 +4907,7 @@ ${fontLinksHtml}
     docxDlLabel.textContent = `Unduh ${filename} (${FT.formatBytes(blob.size)})`;
     docxResEmpty.classList.add('hidden');
     docxResBody.classList.remove('hidden');
+    if (FT.revealResult) FT.revealResult(docxResBody);
     if (docxPrintPdfBtn) {
       docxPrintPdfBtn.classList.toggle('hidden', !(docxMode === 'to-pdf' && activePrintIframe));
     }
@@ -6264,6 +6265,7 @@ ${fontLinksHtml}
     pptxDlLabel.textContent = `Unduh ${filename} (${FT.formatBytes(blob.size)})`;
     pptxResEmpty.classList.add('hidden');
     pptxResBody.classList.remove('hidden');
+    if (window.FileTools && window.FileTools.revealResult) window.FileTools.revealResult(pptxResBody);
     if (pptxPrintPdfBtn) {
       pptxPrintPdfBtn.classList.toggle('hidden', !(pptxMode === 'to-pdf' && activePptxIframe));
     }

@@ -252,366 +252,373 @@
       </div>
 
       <!-- SUB-MODE 1B: PASFOTO & CETAK 4R/A4 -->
-      <div id="img-sub-pasfoto" class="workspace-grid hidden">
-        <!-- Kolom Kiri -->
-        <div class="col-left">
-          <div class="card">
-            <h2 class="card-title">Unggah Pasfoto</h2>
-            <div id="pf-dropzone" class="dropzone">
-              <div id="pf-drop-empty" class="drop-empty">
-                <div class="drop-icon">
-                  <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-                </div>
-                <p>Tarik &amp; lepas foto wajah di sini, atau <strong>klik untuk memilih</strong></p>
-                <small>Mendukung JPG, PNG, WebP (disarankan foto menghadap depan)</small>
+      <div id="img-sub-pasfoto" class="pf-studio-wrap hidden">
+        <div class="pf-studio-grid">
+          <!-- PREVIEW LIVE: sticky di ATAS (HP) dan di KANAN (PC) -->
+          <div class="pf-stage-col">
+            <div class="card pf-stage-card" id="pf-stage-card">
+              <div class="pf-stage-header">
+                <h2 class="card-title" style="margin-bottom:0;">Editor Pasfoto</h2>
+                <span class="pf-dim-badge" id="pf-dim-badge">3&times;4 cm &bull; 354&times;472 px</span>
               </div>
-              <div id="pf-drop-selected" class="file-chip hidden">
-                <img id="pf-thumb" class="file-thumb" alt="Thumbnail" />
-                <div class="file-meta">
-                  <strong id="pf-filename">-</strong>
-                  <span class="ready-badge" id="pf-status-badge">&#10004; Foto siap diedit</span>
+              <p class="hint-text pf-stage-hint">Geser foto langsung agar wajah pas di garis bantu.</p>
+
+              <div class="pf-stage-body">
+                <div class="pf-editor-stage" id="pf-editor-stage">
+                  <canvas id="pf-editor-canvas" width="354" height="472"></canvas>
+                  <div id="pf-stage-placeholder" class="pf-stage-placeholder">
+                    <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+                    <span>Pratinjau Pasfoto</span>
+                  </div>
                 </div>
-                <button type="button" id="pf-change-btn" class="btn-outline btn-xs">Ganti foto</button>
+
+                <div class="pf-stage-side">
+                  <div class="pf-quick-actions pf-stage-actions">
+                    <button type="button" id="pf-undo-btn" class="btn-outline btn-xs pf-action-btn" disabled title="Undo (Ctrl+Z)">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
+                      <span>Undo</span>
+                    </button>
+                    <button type="button" id="pf-redo-btn" class="btn-outline btn-xs pf-action-btn" disabled title="Redo (Ctrl+Y)">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3L21 13"/></svg>
+                      <span>Redo</span>
+                    </button>
+                    <button type="button" id="pf-mirror-btn" class="btn-outline btn-xs pf-action-btn">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h3"/><path d="M16 3h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-3"/><line x1="12" y1="20" x2="12" y2="4"/></svg>
+                      <span>Mirror</span>
+                    </button>
+                    <button type="button" id="pf-reset-pos" class="btn-outline btn-xs pf-action-btn">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
+                      <span>Reset</span>
+                    </button>
+                  </div>
+
+                  <button type="button" id="pf-generate-btn" class="btn-primary btn-lg pf-generate-cta" disabled>
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
+                    <span id="pf-generate-label">Buat Pasfoto</span>
+                  </button>
+                </div>
               </div>
-              <input type="file" id="pf-input" accept="image/*" hidden />
             </div>
           </div>
 
-          <!-- Akordion 1: Ukuran & Mode Warna -->
-          <details class="card pf-accordion">
-            <summary class="pf-accordion-summary">
-              <span>Ukuran &amp; Mode Warna</span>
-              <svg class="pf-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
-            </summary>
-            <div class="pf-accordion-body">
-              <div class="field">
-                <label class="field-label">Ukuran Pasfoto (300 DPI Siap Cetak)</label>
-                <div class="pill-group" id="pf-size-pills">
-                  <button type="button" class="pill" data-w="2" data-h="3">2&times;3 cm</button>
-                  <button type="button" class="pill" data-w="2" data-h="4">2&times;4 cm</button>
-                  <button type="button" class="pill active" data-w="3" data-h="4">3&times;4 cm</button>
-                  <button type="button" class="pill" data-w="4" data-h="6">4&times;6 cm</button>
-                  <button type="button" class="pill" data-w="custom" data-h="custom">Custom</button>
-                </div>
-                <div class="pf-custom-dim hidden" id="pf-custom-dim">
-                  <div class="inline-input-wrap">
-                    <input type="number" id="pf-custom-w" value="3.5" min="1" max="20" step="0.1" aria-label="Lebar pasfoto custom dalam sentimeter" />
-                    <span>cm (L)</span>
+          <!-- KONTROL KOMPAK: di BAWAH preview (HP) dan di KIRI bersebelahan (PC) -->
+          <div class="pf-controls-col">
+            <div class="card pf-upload-card">
+              <h2 class="card-title pf-upload-title">Unggah Pasfoto</h2>
+              <div id="pf-dropzone" class="dropzone pf-dropzone-compact">
+                <div id="pf-drop-empty" class="drop-empty">
+                  <div class="drop-icon">
+                    <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
                   </div>
-                  <span class="pf-times">&times;</span>
-                  <div class="inline-input-wrap">
-                    <input type="number" id="pf-custom-h" value="4.5" min="1" max="25" step="0.1" aria-label="Tinggi pasfoto custom dalam sentimeter" />
-                    <span>cm (T)</span>
+                  <p>Tarik &amp; lepas foto wajah, atau <strong>klik untuk memilih</strong></p>
+                  <small>Mendukung JPG, PNG, WebP (menghadap depan)</small>
+                </div>
+                <div id="pf-drop-selected" class="file-chip hidden">
+                  <img id="pf-thumb" class="file-thumb" alt="Thumbnail" />
+                  <div class="file-meta">
+                    <strong id="pf-filename">-</strong>
+                    <span class="ready-badge" id="pf-status-badge">&#10004; Foto siap diedit</span>
                   </div>
+                  <button type="button" id="pf-change-btn" class="btn-outline btn-xs">Ganti foto</button>
                 </div>
-              </div>
-
-              <div class="field" style="margin-bottom:0;">
-                <label class="field-label">Mode Warna</label>
-                <div class="pill-group" id="pf-colormode-pills">
-                  <button type="button" class="pill active" data-colormode="color">Berwarna</button>
-                  <button type="button" class="pill" data-colormode="bw">Hitam Putih (B&amp;W)</button>
-                </div>
+                <input type="file" id="pf-input" accept="image/*" hidden />
               </div>
             </div>
-          </details>
 
-          <!-- Akordion 2: Susun Kertas Cetak & Output -->
-          <details class="card pf-accordion">
-            <summary class="pf-accordion-summary">
-              <span>Susun Kertas Cetak &amp; Output</span>
-              <svg class="pf-chevron" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"/></svg>
-            </summary>
-            <div class="pf-accordion-body">
-              <div class="field">
-                <label class="field-label">Mode Output</label>
-                <div class="pill-group" id="pf-layout-pills">
-                  <button type="button" class="pill active" data-layout="single">Pasfoto Satuan</button>
-                  <button type="button" class="pill" data-layout="4r">Kertas 4R (10&times;15 cm)</button>
-                  <button type="button" class="pill" data-layout="a4">Kertas A4 (21&times;29.7 cm)</button>
+            <!-- 3 Tab Kontrol Kompak agar semua slider selalu dekat dengan preview -->
+            <div class="card pf-tabs-card">
+              <div class="pf-ctrl-tabs" id="pf-ctrl-tabs" role="tablist" aria-label="Kategori Kontrol Pasfoto">
+                <button type="button" class="pf-ctrl-tab active" data-pftab="pos" role="tab" aria-selected="true">Posisi &amp; Warna</button>
+                <button type="button" class="pf-ctrl-tab" data-pftab="bg" role="tab" aria-selected="false">Background AI</button>
+                <button type="button" class="pf-ctrl-tab" data-pftab="sheet" role="tab" aria-selected="false">Ukuran &amp; Cetak</button>
+              </div>
+
+              <!-- TAB 1: Posisi & Pengaturan Gambar -->
+              <div class="pf-ctrl-pane active" data-pfpane="pos" role="tabpanel">
+                <div class="field">
+                  <div class="pf-slider-head">
+                    <label class="field-label" for="pf-zoom" style="margin-bottom:0;">Zoom Foto: <strong id="pf-zoom-val">100%</strong></label>
+                  </div>
+                  <input type="range" id="pf-zoom" class="range-slider" min="50" max="300" value="100" />
+                </div>
+
+                <div class="field">
+                  <div class="pf-slider-head">
+                    <label class="field-label" for="pf-rotate" style="margin-bottom:0;">Putar / Luruskan: <strong id="pf-rotate-val">0&deg;</strong></label>
+                    <button type="button" id="pf-rotate-zero" class="btn-clear-files" style="padding:0.15rem 0.45rem;">0&deg;</button>
+                  </div>
+                  <input type="range" id="pf-rotate" class="range-slider" min="-45" max="45" step="0.5" value="0" />
+                </div>
+
+                <div class="pf-adjust-box" style="margin:0.75rem 0;">
+                  <div class="pf-adjust-title">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                      <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
+                      <circle cx="8.5" cy="8.5" r="1.5"></circle>
+                      <polyline points="21 15 16 10 5 21"></polyline>
+                    </svg>
+                    <span>Pengaturan Gambar</span>
+                  </div>
+
+                  <div class="pf-adjust-row">
+                    <label for="pf-brightness" class="pf-adjust-label">
+                      <span class="pf-adjust-icon" aria-hidden="true">&#9728;</span>
+                      <span>Kecerahan: <strong id="pf-brightness-val">0%</strong></span>
+                    </label>
+                    <input type="range" id="pf-brightness" class="range-slider" min="-50" max="50" value="0" />
+                    <span class="pf-adjust-badge" id="pf-brightness-badge">+0%</span>
+                  </div>
+
+                  <div class="pf-adjust-row">
+                    <label for="pf-contrast" class="pf-adjust-label">
+                      <span class="pf-adjust-icon" aria-hidden="true">&#9680;</span>
+                      <span>Kontras: <strong id="pf-contrast-val">0%</strong></span>
+                    </label>
+                    <input type="range" id="pf-contrast" class="range-slider" min="-50" max="50" value="0" />
+                    <span class="pf-adjust-badge" id="pf-contrast-badge">0%</span>
+                  </div>
+
+                  <div class="pf-adjust-row">
+                    <label for="pf-saturation" class="pf-adjust-label">
+                      <span class="pf-adjust-icon" aria-hidden="true">&#128167;</span>
+                      <span>Saturasi: <strong id="pf-saturation-val">0%</strong></span>
+                    </label>
+                    <input type="range" id="pf-saturation" class="range-slider" min="-100" max="100" value="0" />
+                    <span class="pf-adjust-badge" id="pf-saturation-badge">0%</span>
+                  </div>
+
+                  <div class="pf-adjust-row">
+                    <label for="pf-sharpness" class="pf-adjust-label">
+                      <span class="pf-adjust-icon" aria-hidden="true">&#10024;</span>
+                      <span>Ketajaman: <strong id="pf-sharpness-val">0%</strong></span>
+                    </label>
+                    <input type="range" id="pf-sharpness" class="range-slider" min="0" max="100" value="0" />
+                    <span class="pf-adjust-badge" id="pf-sharpness-badge">0%</span>
+                  </div>
+
+                  <button type="button" id="pf-reset-adjust" class="btn-outline btn-sm pf-reset-adjust-btn">
+                    &#8634; Reset Pengaturan Gambar
+                  </button>
+                </div>
+
+                <div class="toggle-row" style="margin:0.25rem 0 0;">
+                  <label class="toggle-item">
+                    <input type="checkbox" id="pf-guide-toggle" checked />
+                    <span class="toggle-track"></span>
+                    <span>Garis bantu wajah &amp; bahu (tidak ikut tercetak)</span>
+                  </label>
                 </div>
               </div>
 
-              <div id="pf-sheet-options" class="hidden">
+              <!-- TAB 2: Background AI & Kontrol Kekuatan/Tepi -->
+              <div class="pf-ctrl-pane" data-pfpane="bg" role="tabpanel">
+                <div class="field pf-bg-section" style="margin:0;padding:0;border:none;">
+                  <label class="field-label">Pilih Warna Background</label>
+                  <div class="pf-swatch-group" id="pf-bg-pills">
+                    <button type="button" class="pill active" data-bg="original">Asli</button>
+                    <button type="button" class="pill pf-swatch-btn" data-bg="#db1514">
+                      <span class="pf-dot" style="background:#db1514;"></span>Merah
+                    </button>
+                    <button type="button" class="pill pf-swatch-btn" data-bg="#0066cc">
+                      <span class="pf-dot" style="background:#0066cc;"></span>Biru
+                    </button>
+                    <button type="button" class="pill pf-swatch-btn" data-bg="#ffffff">
+                      <span class="pf-dot" style="background:#ffffff;border:1px solid #cbd5e1;"></span>Putih
+                    </button>
+                    <label class="pill pf-swatch-btn pf-color-label" title="Pilih warna bebas">
+                      <input type="color" id="pf-custom-color" value="#1e40af" />
+                      <span>Custom</span>
+                    </label>
+                  </div>
+
+                  <div class="pf-ai-box">
+                    <button type="button" id="pf-remove-bg-btn" class="btn-outline btn-sm pf-ai-btn" disabled>
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l2.4 7.4H22l-6.2 4.5 2.4 7.4L12 16.8l-6.2 4.5 2.4-7.4L2 9.4h7.6z"/></svg>
+                      <span id="pf-remove-bg-label">Hapus Background (AI)</span>
+                    </button>
+                    <small class="hint-text" id="pf-ai-hint">Unduh model AI ~44 MB (iOS) / ~88 MB sekali di awal. Setelah dihapus, ganti warna Merah/Biru/Putih langsung instan.</small>
+                  </div>
+
+                  <div id="pf-ai-progress-wrap" class="progress-wrap hidden" style="margin-top:0.65rem;margin-bottom:0;">
+                    <div class="progress-bar"><div id="pf-ai-progress-fill" class="progress-fill"></div></div>
+                    <p id="pf-ai-progress-text" class="progress-text">Menyiapkan model AI...</p>
+                  </div>
+
+                  <!-- Kontrol Tepi & Kekuatan Hapus Background (Real-time tanpa ulangi AI) -->
+                  <div class="pf-adjust-box pf-bg-refine-box" id="pf-bg-refine-box">
+                    <div class="pf-adjust-title pf-bg-refine-title">
+                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                        <line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/>
+                        <line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/>
+                        <line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/>
+                        <line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>
+                      </svg>
+                      <span>Kontrol Kekuatan &amp; Tepi Background</span>
+                    </div>
+                    <p class="hint-text pf-bg-refine-hint" id="pf-bg-refine-hint">
+                      Atur real-time tanpa ulangi AI. Naikkan <strong>Proteksi Badan</strong> jika bahu, baju, atau hijab terlihat tembus.
+                    </p>
+
+                    <div class="pf-bg-preset-row" id="pf-bg-refine-presets" role="group" aria-label="Preset tepi background">
+                      <button type="button" class="pf-refine-preset" data-strength="20" data-protect="85" data-smooth="40">Aman Badan</button>
+                      <button type="button" class="pf-refine-preset active" data-strength="45" data-protect="60" data-smooth="35">Seimbang</button>
+                      <button type="button" class="pf-refine-preset" data-strength="75" data-protect="30" data-smooth="20">Tepi Ketat</button>
+                    </div>
+
+                    <div class="pf-adjust-row pf-bg-refine-row">
+                      <label for="pf-bg-strength" class="pf-adjust-label">
+                        <span>Kekuatan Hapus</span>
+                      </label>
+                      <input type="range" id="pf-bg-strength" class="range-slider" min="0" max="100" value="45" />
+                      <span class="pf-adjust-badge" id="pf-bg-strength-val">45%</span>
+                    </div>
+
+                    <div class="pf-adjust-row pf-bg-refine-row">
+                      <label for="pf-bg-protect" class="pf-adjust-label">
+                        <span>Proteksi Badan</span>
+                      </label>
+                      <input type="range" id="pf-bg-protect" class="range-slider" min="0" max="100" value="60" />
+                      <span class="pf-adjust-badge" id="pf-bg-protect-val">60%</span>
+                    </div>
+
+                    <div class="pf-adjust-row pf-bg-refine-row">
+                      <label for="pf-bg-smooth" class="pf-adjust-label">
+                        <span>Kehalusan Tepi</span>
+                      </label>
+                      <input type="range" id="pf-bg-smooth" class="range-slider" min="0" max="100" value="35" />
+                      <span class="pf-adjust-badge" id="pf-bg-smooth-val">35%</span>
+                    </div>
+
+                    <button type="button" id="pf-bg-refine-reset" class="btn-outline btn-sm pf-reset-adjust-btn">
+                      &#8634; Reset ke Seimbang
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <!-- TAB 3: Ukuran, Mode Warna, Kertas Cetak & Output -->
+              <div class="pf-ctrl-pane" data-pfpane="sheet" role="tabpanel">
                 <div class="field">
-                  <label class="field-label">Jumlah Foto di Kertas</label>
-                  <div class="pill-group" id="pf-count-pills">
-                    <button type="button" class="pill active" data-count="auto">Auto Penuh</button>
-                    <button type="button" class="pill" data-count="4">4 Foto</button>
-                    <button type="button" class="pill" data-count="6">6 Foto</button>
-                    <button type="button" class="pill" data-count="8">8 Foto</button>
-                    <button type="button" class="pill" data-count="custom">Custom</button>
-                    <div class="inline-input-wrap hidden" id="pf-custom-count-wrap">
-                      <input type="number" id="pf-custom-count" value="10" min="1" max="100" />
-                      <span>pcs</span>
+                  <label class="field-label">Ukuran Pasfoto (300 DPI Siap Cetak)</label>
+                  <div class="pill-group" id="pf-size-pills">
+                    <button type="button" class="pill" data-w="2" data-h="3">2&times;3 cm</button>
+                    <button type="button" class="pill" data-w="2" data-h="4">2&times;4 cm</button>
+                    <button type="button" class="pill active" data-w="3" data-h="4">3&times;4 cm</button>
+                    <button type="button" class="pill" data-w="4" data-h="6">4&times;6 cm</button>
+                    <button type="button" class="pill" data-w="custom" data-h="custom">Custom</button>
+                  </div>
+                  <div class="pf-custom-dim hidden" id="pf-custom-dim">
+                    <div class="inline-input-wrap">
+                      <input type="number" id="pf-custom-w" value="3.5" min="1" max="20" step="0.1" aria-label="Lebar pasfoto custom dalam sentimeter" />
+                      <span>cm (L)</span>
+                    </div>
+                    <span class="pf-times">&times;</span>
+                    <div class="inline-input-wrap">
+                      <input type="number" id="pf-custom-h" value="4.5" min="1" max="25" step="0.1" aria-label="Tinggi pasfoto custom dalam sentimeter" />
+                      <span>cm (T)</span>
                     </div>
                   </div>
                 </div>
 
                 <div class="field">
-                  <label class="field-label">Jarak Antar Foto</label>
-                  <div class="pill-group" id="pf-gap-pills">
-                    <button type="button" class="pill" data-gap="2">2 mm</button>
-                    <button type="button" class="pill active" data-gap="4">4 mm</button>
-                    <button type="button" class="pill" data-gap="6">6 mm</button>
+                  <label class="field-label">Mode Warna</label>
+                  <div class="pill-group" id="pf-colormode-pills">
+                    <button type="button" class="pill active" data-colormode="color">Berwarna</button>
+                    <button type="button" class="pill" data-colormode="bw">Hitam Putih (B&amp;W)</button>
                   </div>
                 </div>
 
-                <div class="toggle-row" style="margin:0.25rem 0 1rem;">
-                  <label class="toggle-item">
-                    <input type="checkbox" id="pf-cropmarks" checked />
-                    <span class="toggle-track"></span>
-                    <span>Tambahkan garis potong tipis</span>
-                  </label>
-                </div>
-              </div>
+                <hr class="pf-pane-divider" />
 
-              <div class="field" style="margin-bottom:0;">
-                <label class="field-label">Format Unduhan</label>
-                <div class="pill-group" id="pf-fmt-pills">
-                  <button type="button" class="pill active" data-fmt="image/jpeg">JPG (Siap Cetak)</button>
-                  <button type="button" class="pill" data-fmt="image/png">PNG (Lossless)</button>
-                </div>
-              </div>
-            </div>
-          </details>
-        </div>
-
-        <!-- Kolom Kanan -->
-        <div class="col-right">
-          <div class="card">
-            <div class="pf-stage-header">
-              <h2 class="card-title" style="margin-bottom:0;">Editor Posisi Pasfoto</h2>
-              <span class="pf-dim-badge" id="pf-dim-badge">3&times;4 cm &bull; 354&times;472 px</span>
-            </div>
-            <p class="hint-text" style="margin-top:0.25rem;margin-bottom:0.85rem;">Geser foto langsung dengan jari atau mouse agar wajah pas di garis bantu.</p>
-
-            <div class="pf-editor-stage" id="pf-editor-stage">
-              <canvas id="pf-editor-canvas" width="354" height="472"></canvas>
-              <div id="pf-stage-placeholder" class="pf-stage-placeholder">
-                <svg width="36" height="36" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
-                <span>Pratinjau Pasfoto</span>
-              </div>
-            </div>
-
-            <!-- Kontrol Editor & Background tepat di bawah preview -->
-            <div class="pf-editor-controls">
-              <div class="pf-quick-actions">
-                <button type="button" id="pf-undo-btn" class="btn-outline btn-xs pf-action-btn" disabled title="Undo (Ctrl+Z)">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
-                  <span>Undo</span>
-                </button>
-                <button type="button" id="pf-redo-btn" class="btn-outline btn-xs pf-action-btn" disabled title="Redo (Ctrl+Y)">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 7v6h-6"/><path d="M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3L21 13"/></svg>
-                  <span>Redo</span>
-                </button>
-                <button type="button" id="pf-mirror-btn" class="btn-outline btn-xs pf-action-btn">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H5a2 2 0 0 0-2 2v14c0 1.1.9 2 2 2h3"/><path d="M16 3h3a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-3"/><line x1="12" y1="20" x2="12" y2="4"/></svg>
-                  <span>Mirror</span>
-                </button>
-                <button type="button" id="pf-reset-pos" class="btn-outline btn-xs pf-action-btn">
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 1 0 2.13-9.36L1 10"/></svg>
-                  <span>Reset</span>
-                </button>
-              </div>
-
-              <div class="field">
-                <div class="pf-slider-head">
-                  <label class="field-label" for="pf-zoom" style="margin-bottom:0;">Zoom Foto: <strong id="pf-zoom-val">100%</strong></label>
-                </div>
-                <input type="range" id="pf-zoom" class="range-slider" min="50" max="300" value="100" />
-              </div>
-
-              <div class="field">
-                <div class="pf-slider-head">
-                  <label class="field-label" for="pf-rotate" style="margin-bottom:0;">Putar / Luruskan: <strong id="pf-rotate-val">0&deg;</strong></label>
-                  <button type="button" id="pf-rotate-zero" class="btn-clear-files" style="padding:0.15rem 0.4rem;">0&deg;</button>
-                </div>
-                <input type="range" id="pf-rotate" class="range-slider" min="-45" max="45" step="0.5" value="0" />
-              </div>
-              <div class="pf-adjust-box">
-  <div class="pf-adjust-title">
-    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-      <rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect>
-      <circle cx="8.5" cy="8.5" r="1.5"></circle>
-      <polyline points="21 15 16 10 5 21"></polyline>
-    </svg>
-    <span>Pengaturan Gambar</span>
-  </div>
-
-  <div class="pf-adjust-row">
-    <label for="pf-brightness" class="pf-adjust-label">
-      <span class="pf-adjust-icon" aria-hidden="true">&#9728;</span>
-      <span>Kecerahan: <strong id="pf-brightness-val">0%</strong></span>
-    </label>
-    <input type="range" id="pf-brightness" class="range-slider" min="-50" max="50" value="0" />
-    <span class="pf-adjust-badge" id="pf-brightness-badge">+0%</span>
-  </div>
-
-  <div class="pf-adjust-row">
-    <label for="pf-contrast" class="pf-adjust-label">
-      <span class="pf-adjust-icon" aria-hidden="true">&#9680;</span>
-      <span>Kontras: <strong id="pf-contrast-val">0%</strong></span>
-    </label>
-    <input type="range" id="pf-contrast" class="range-slider" min="-50" max="50" value="0" />
-    <span class="pf-adjust-badge" id="pf-contrast-badge">0%</span>
-  </div>
-
-  <div class="pf-adjust-row">
-    <label for="pf-saturation" class="pf-adjust-label">
-      <span class="pf-adjust-icon" aria-hidden="true">&#128167;</span>
-      <span>Saturasi: <strong id="pf-saturation-val">0%</strong></span>
-    </label>
-    <input type="range" id="pf-saturation" class="range-slider" min="-100" max="100" value="0" />
-    <span class="pf-adjust-badge" id="pf-saturation-badge">0%</span>
-  </div>
-
-  <div class="pf-adjust-row">
-    <label for="pf-sharpness" class="pf-adjust-label">
-      <span class="pf-adjust-icon" aria-hidden="true">&#10024;</span>
-      <span>Ketajaman: <strong id="pf-sharpness-val">0%</strong></span>
-    </label>
-    <input type="range" id="pf-sharpness" class="range-slider" min="0" max="100" value="0" />
-    <span class="pf-adjust-badge" id="pf-sharpness-badge">0%</span>
-  </div>
-
-  <button type="button" id="pf-reset-adjust" class="btn-outline btn-sm pf-reset-adjust-btn">
-    &#8634; Reset Pengaturan Gambar
-  </button>
-</div>
-              <div class="toggle-row" style="margin:0.15rem 0 1rem;">
-                <label class="toggle-item">
-                  <input type="checkbox" id="pf-guide-toggle" checked />
-                  <span class="toggle-track"></span>
-                  <span>Garis bantu wajah &amp; bahu (tidak ikut tercetak)</span>
-                </label>
-              </div>
-
-              <!-- Background AI tepat di bawah kontrol posisi (AI ONNX / Imgly)-->
-              <div class="field pf-bg-section">
-                <label class="field-label">Background (AI)</label>
-                <div class="pf-swatch-group" id="pf-bg-pills">
-                  <button type="button" class="pill active" data-bg="original">Asli</button>
-                  <button type="button" class="pill pf-swatch-btn" data-bg="#db1514">
-                    <span class="pf-dot" style="background:#db1514;"></span>Merah
-                  </button>
-                  <button type="button" class="pill pf-swatch-btn" data-bg="#0066cc">
-                    <span class="pf-dot" style="background:#0066cc;"></span>Biru
-                  </button>
-                  <button type="button" class="pill pf-swatch-btn" data-bg="#ffffff">
-                    <span class="pf-dot" style="background:#ffffff;border:1px solid #cbd5e1;"></span>Putih
-                  </button>
-                  <label class="pill pf-swatch-btn pf-color-label" title="Pilih warna bebas">
-                    <input type="color" id="pf-custom-color" value="#1e40af" />
-                    <span>Custom</span>
-                  </label>
-                </div>
-
-                <div class="pf-ai-box">
-                  <button type="button" id="pf-remove-bg-btn" class="btn-outline btn-sm pf-ai-btn" disabled>
-                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2l2.4 7.4H22l-6.2 4.5 2.4 7.4L12 16.8l-6.2 4.5 2.4-7.4L2 9.4h7.6z"/></svg>
-                    <span id="pf-remove-bg-label">Hapus Background (AI)</span>
-                  </button>
-                  <small class="hint-text" id="pf-ai-hint">Unduh model AI ~40 MB sekali di awal (tersimpan di cache). Setelah dihapus, ganti warna Merah/Biru/Putih langsung instan.</small>
-                </div>
-
-                <div id="pf-ai-progress-wrap" class="progress-wrap hidden" style="margin-top:0.65rem;margin-bottom:0;">
-                  <div class="progress-bar"><div id="pf-ai-progress-fill" class="progress-fill"></div></div>
-                  <p id="pf-ai-progress-text" class="progress-text">Menyiapkan model AI...</p>
-                </div>
-
-                <!-- Kontrol Tepi & Kekuatan Hapus Background (Real-time tanpa ulangi AI) -->
-                <div class="pf-adjust-box pf-bg-refine-box" id="pf-bg-refine-box">
-                  <div class="pf-adjust-title pf-bg-refine-title">
-                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                      <line x1="4" y1="21" x2="4" y2="14"/><line x1="4" y1="10" x2="4" y2="3"/>
-                      <line x1="12" y1="21" x2="12" y2="12"/><line x1="12" y1="8" x2="12" y2="3"/>
-                      <line x1="20" y1="21" x2="20" y2="16"/><line x1="20" y1="12" x2="20" y2="3"/>
-                      <line x1="1" y1="14" x2="7" y2="14"/><line x1="9" y1="8" x2="15" y2="8"/><line x1="17" y1="16" x2="23" y2="16"/>
-                    </svg>
-                    <span>Kontrol Kekuatan &amp; Tepi Background</span>
+                <div class="field">
+                  <label class="field-label">Mode Output</label>
+                  <div class="pill-group" id="pf-layout-pills">
+                    <button type="button" class="pill active" data-layout="single">Pasfoto Satuan</button>
+                    <button type="button" class="pill" data-layout="4r">Kertas 4R (10&times;15 cm)</button>
+                    <button type="button" class="pill" data-layout="a4">Kertas A4 (21&times;29.7 cm)</button>
                   </div>
-                  <p class="hint-text pf-bg-refine-hint" id="pf-bg-refine-hint">
-                    Atur real-time tanpa ulangi proses AI. Naikkan <strong>Proteksi Badan</strong> jika bahu, baju, atau hijab terlihat tembus.
-                  </p>
+                </div>
 
-                  <div class="pf-bg-preset-row" id="pf-bg-refine-presets" role="group" aria-label="Preset tepi background">
-                    <button type="button" class="pf-refine-preset" data-strength="20" data-protect="85" data-smooth="40">Aman Badan</button>
-                    <button type="button" class="pf-refine-preset active" data-strength="45" data-protect="60" data-smooth="35">Seimbang</button>
-                    <button type="button" class="pf-refine-preset" data-strength="75" data-protect="30" data-smooth="20">Tepi Ketat</button>
+                <div id="pf-sheet-options" class="hidden">
+                  <div class="field">
+                    <label class="field-label">Jumlah Foto di Kertas</label>
+                    <div class="pill-group" id="pf-count-pills">
+                      <button type="button" class="pill active" data-count="auto">Auto Penuh</button>
+                      <button type="button" class="pill" data-count="4">4 Foto</button>
+                      <button type="button" class="pill" data-count="6">6 Foto</button>
+                      <button type="button" class="pill" data-count="8">8 Foto</button>
+                      <button type="button" class="pill" data-count="custom">Custom</button>
+                      <div class="inline-input-wrap hidden" id="pf-custom-count-wrap">
+                        <input type="number" id="pf-custom-count" value="10" min="1" max="100" aria-label="Jumlah foto custom per lembar" />
+                        <span>pcs</span>
+                      </div>
+                    </div>
                   </div>
 
-                  <div class="pf-adjust-row pf-bg-refine-row">
-                    <label for="pf-bg-strength" class="pf-adjust-label">
-                      <span>Kekuatan Hapus</span>
+                  <div class="field">
+                    <label class="field-label">Jarak Antar Foto</label>
+                    <div class="pill-group" id="pf-gap-pills">
+                      <button type="button" class="pill" data-gap="2">2 mm</button>
+                      <button type="button" class="pill active" data-gap="4">4 mm</button>
+                      <button type="button" class="pill" data-gap="6">6 mm</button>
+                    </div>
+                  </div>
+
+                  <div class="toggle-row" style="margin:0.25rem 0 1rem;">
+                    <label class="toggle-item">
+                      <input type="checkbox" id="pf-cropmarks" checked />
+                      <span class="toggle-track"></span>
+                      <span>Tambahkan garis potong tipis</span>
                     </label>
-                    <input type="range" id="pf-bg-strength" class="range-slider" min="0" max="100" value="45" />
-                    <span class="pf-adjust-badge" id="pf-bg-strength-val">45%</span>
                   </div>
+                </div>
 
-                  <div class="pf-adjust-row pf-bg-refine-row">
-                    <label for="pf-bg-protect" class="pf-adjust-label">
-                      <span>Proteksi Badan</span>
-                    </label>
-                    <input type="range" id="pf-bg-protect" class="range-slider" min="0" max="100" value="60" />
-                    <span class="pf-adjust-badge" id="pf-bg-protect-val">60%</span>
+                <div class="field" style="margin-bottom:0;">
+                  <label class="field-label">Format Unduhan</label>
+                  <div class="pill-group" id="pf-fmt-pills">
+                    <button type="button" class="pill active" data-fmt="image/jpeg">JPG (Siap Cetak)</button>
+                    <button type="button" class="pill" data-fmt="image/png">PNG (Lossless)</button>
                   </div>
-
-                  <div class="pf-adjust-row pf-bg-refine-row">
-                    <label for="pf-bg-smooth" class="pf-adjust-label">
-                      <span>Kehalusan Tepi</span>
-                    </label>
-                    <input type="range" id="pf-bg-smooth" class="range-slider" min="0" max="100" value="35" />
-                    <span class="pf-adjust-badge" id="pf-bg-smooth-val">35%</span>
-                  </div>
-
-                  <button type="button" id="pf-bg-refine-reset" class="btn-outline btn-sm pf-reset-adjust-btn">
-                    &#8634; Reset ke Seimbang
-                  </button>
                 </div>
               </div>
-
-              <button type="button" id="pf-generate-btn" class="btn-primary btn-lg" disabled>
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></svg>
-                <span id="pf-generate-label">Buat Pasfoto</span>
-              </button>
             </div>
           </div>
+        </div>
 
-          <div class="card result-card">
-            <h2 class="card-title">Hasil Siap Unduh</h2>
+        <!-- Hasil Siap Unduh (otomatis tergulir halus ke sini saat klik Buat Pasfoto) -->
+        <div class="card result-card pf-result-card">
+          <h2 class="card-title">Hasil Siap Unduh</h2>
 
-            <div id="pf-result-empty" class="empty-state" style="padding:2rem 1rem;">
-              <p>Atur posisi &amp; warna background, lalu klik <strong>Buat Pasfoto</strong> untuk menghasilkan file 300 DPI siap cetak.</p>
+          <div id="pf-result-empty" class="empty-state" style="padding:1.5rem 1rem;">
+            <p>Atur posisi, warna &amp; background, lalu klik <strong>Buat Pasfoto</strong> untuk menghasilkan file 300 DPI siap cetak.</p>
+          </div>
+
+          <div id="pf-result-body" class="hidden">
+            <div id="pf-result-banner" class="savings-banner"></div>
+
+            <div class="stats-grid" style="grid-template-columns:repeat(3,minmax(0,1fr));">
+              <div class="stat-box">
+                <span class="stat-label">Ukuran Cetak</span>
+                <strong id="pf-stat-cm">-</strong>
+              </div>
+              <div class="stat-box">
+                <span class="stat-label">Resolusi (300 DPI)</span>
+                <strong id="pf-stat-px">-</strong>
+              </div>
+              <div class="stat-box">
+                <span class="stat-label">Ukuran File</span>
+                <strong id="pf-stat-size" class="text-emerald">-</strong>
+              </div>
             </div>
 
-            <div id="pf-result-body" class="hidden">
-              <div id="pf-result-banner" class="savings-banner"></div>
-
-              <div class="stats-grid" style="grid-template-columns:repeat(3,minmax(0,1fr));">
-                <div class="stat-box">
-                  <span class="stat-label">Ukuran Cetak</span>
-                  <strong id="pf-stat-cm">-</strong>
-                </div>
-                <div class="stat-box">
-                  <span class="stat-label">Resolusi (300 DPI)</span>
-                  <strong id="pf-stat-px">-</strong>
-                </div>
-                <div class="stat-box">
-                  <span class="stat-label">Ukuran File</span>
-                  <strong id="pf-stat-size" class="text-emerald">-</strong>
-                </div>
-              </div>
-
-              <div class="pf-output-preview">
-                <img id="pf-result-img" alt="Hasil Pasfoto" />
-              </div>
-
-              <a id="pf-download-btn" class="btn-emerald btn-lg" download>
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-                <span id="pf-download-label">Unduh Pasfoto</span>
-              </a>
+            <div class="pf-output-preview">
+              <img id="pf-result-img" alt="Hasil Pasfoto" />
             </div>
+
+            <a id="pf-download-btn" class="btn-emerald btn-lg" download>
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              <span id="pf-download-label">Unduh Pasfoto</span>
+            </a>
           </div>
         </div>
       </div>

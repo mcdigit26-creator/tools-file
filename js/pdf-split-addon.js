@@ -568,6 +568,7 @@
           dlLabel.textContent = `Unduh ${outName} (${formatBytes(blob.size)})`;
 
           resBody.classList.remove('hidden');
+          if (window.FileTools && window.FileTools.revealResult) window.FileTools.revealResult(resBody);
           const previewIndicesOut = indices.map((_, idx) => idx);
           const previewLabelsOut = indices.map(origIdx => `Asli hal. ${origIdx + 1}`);
           setupPreview(outBytes, previewIndicesOut, previewLabelsOut);
@@ -606,6 +607,7 @@
           dlLabel.textContent = `Unduh ${outName} (${formatBytes(zipBlob.size)})`;
 
           resBody.classList.remove('hidden');
+          if (window.FileTools && window.FileTools.revealResult) window.FileTools.revealResult(resBody);
           setupPreview(new Uint8Array(currentBytes), allIndices, allLabels);
         }
       } catch (err) {

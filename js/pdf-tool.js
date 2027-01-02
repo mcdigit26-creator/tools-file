@@ -423,5 +423,6 @@
 
     resEmpty.classList.add('hidden');
     resBody.classList.remove('hidden');
+    if (FT.revealResult) FT.revealResult(resBody);
   }
 })();

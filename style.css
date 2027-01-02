@@ -1356,9 +1356,7 @@ button, a, .pill, .tab-btn, .dropzone, summary {
 
 @media (max-width: 580px) {
   .tabs-bar {
-    position: sticky;
-    top: 52px;
-    z-index: 35;
+    position: static;
     box-shadow: var(--shadow-sm);
   }
   .tabs-inner {
@@ -2374,5 +2372,251 @@ body.app-closed .privacy-footer {
 @media (max-width: 580px) {
   .pf-bg-refine-row {
     grid-template-columns: 1fr 46px;
+  }
+}
+
+/* === STUDIO EDITOR PASFOTO (PREVIEW STICKY + 3 TAB KONTROL KOMPAK) === */
+.result-card {
+  scroll-margin-top: 76px;
+}
+
+.pf-studio-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 1.25rem;
+}
+
+.pf-studio-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.02fr) minmax(0, 1.05fr);
+  gap: 1.25rem;
+  align-items: start;
+}
+
+.pf-controls-col {
+  order: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 1rem;
+  min-width: 0;
+}
+
+.pf-stage-col {
+  order: 2;
+  position: sticky;
+  top: 72px;
+  z-index: 20;
+  min-width: 0;
+}
+
+.pf-stage-card {
+  padding: 1.1rem 1.2rem;
+}
+
+.pf-stage-hint {
+  margin: 0.2rem 0 0.65rem;
+  font-size: 0.8rem;
+}
+
+.pf-stage-actions {
+  margin: 0.75rem 0 0.7rem;
+}
+
+.pf-generate-cta {
+  padding: 0.78rem 1rem;
+}
+
+.pf-upload-card {
+  padding: 1rem 1.15rem;
+}
+.pf-upload-title {
+  font-size: 0.94rem;
+  margin-bottom: 0.65rem;
+}
+.pf-dropzone-compact {
+  min-height: 112px;
+  padding: 0.75rem;
+}
+
+/* Tab switcher di dalam kontrol Pasfoto */
+.pf-tabs-card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.pf-ctrl-tabs {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  border-bottom: 1px solid var(--border);
+  background: var(--surface-alt);
+}
+
+.pf-ctrl-tab {
+  appearance: none;
+  border: none;
+  border-bottom: 2.5px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 600;
+  padding: 0.78rem 0.5rem;
+  min-height: 44px;
+  cursor: pointer;
+  transition: color 0.15s, background 0.15s, border-color 0.15s;
+  text-align: center;
+  line-height: 1.25;
+}
+
+.pf-ctrl-tab:hover {
+  color: var(--text);
+}
+
+.pf-ctrl-tab.active {
+  color: var(--primary);
+  background: var(--surface);
+  border-bottom-color: var(--primary);
+}
+
+.pf-ctrl-pane {
+  display: none;
+  padding: 1.05rem 1.15rem;
+}
+
+.pf-ctrl-pane.active {
+  display: block;
+  animation: fadeIn 0.18s ease;
+}
+
+.pf-pane-divider {
+  border: none;
+  border-top: 1px solid var(--border);
+  margin: 1rem 0;
+}
+
+.pf-result-card {
+  position: static !important;
+}
+
+/* Tablet & Mobile: Preview sticky KOMPAK side-by-side tepat di bawah topbar */
+@media (max-width: 900px) {
+  .pf-studio-grid {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
+  }
+
+  .pf-stage-col {
+    order: 1;
+    position: sticky;
+    top: calc(var(--topbar-h, 62px) + 6px);
+    z-index: 25;
+  }
+
+  .pf-controls-col {
+    order: 2;
+    gap: 0.75rem;
+  }
+
+  .pf-stage-card {
+    padding: 0.55rem 0.7rem;
+    box-shadow: 0 8px 20px rgba(15, 23, 42, 0.14);
+  }
+
+  .pf-stage-card .card-title {
+    font-size: 0.88rem;
+  }
+
+  .pf-stage-card .pf-dim-badge {
+    font-size: 0.68rem;
+    padding: 0.15rem 0.45rem;
+  }
+
+  .pf-stage-hint {
+    display: none;
+  }
+
+  .pf-stage-body {
+    display: grid;
+    grid-template-columns: 118px minmax(0, 1fr);
+    gap: 0.6rem;
+    align-items: center;
+    margin-top: 0.45rem;
+  }
+
+  .pf-stage-card .pf-editor-stage {
+    min-height: 140px;
+    max-height: 150px;
+    height: 146px;
+    padding: 0.3rem;
+  }
+
+  .pf-stage-card #pf-editor-canvas {
+    max-height: 136px;
+    max-width: 100%;
+  }
+
+  .pf-stage-card .pf-stage-placeholder {
+    font-size: 0.7rem;
+    gap: 0.25rem;
+  }
+
+  .pf-stage-card .pf-stage-placeholder svg {
+    width: 24px;
+    height: 24px;
+  }
+
+  .pf-stage-side {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+    min-width: 0;
+  }
+
+  .pf-stage-actions {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    margin: 0;
+    gap: 0.35rem;
+  }
+
+  .pf-stage-actions .pf-action-btn {
+    padding: 0.38rem 0.35rem;
+    min-height: 36px;
+    font-size: 0.74rem;
+    gap: 0.25rem;
+  }
+
+  .pf-stage-actions .pf-action-btn svg {
+    width: 13px;
+    height: 13px;
+  }
+
+  .pf-generate-cta {
+    padding: 0.5rem 0.65rem;
+    min-height: 38px;
+    font-size: 0.82rem;
+    width: 100%;
+  }
+
+  .ct-split-preview-list,
+  .ct-pdf-preview-list {
+    max-height: 280px;
+  }
+}
+
+@media (max-width: 580px) {
+  .pf-ctrl-tab {
+    font-size: 0.75rem;
+    padding: 0.65rem 0.35rem;
+  }
+
+  .pf-ctrl-pane {
+    padding: 0.9rem 0.95rem;
+  }
+}
+
+/* Jangan paksa sticky pada layar landscape pendek agar preview tidak memenuhi layar */
+@media (max-height: 520px) {
+  .pf-stage-col {
+    position: static !important;
   }
 }

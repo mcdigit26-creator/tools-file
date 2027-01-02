@@ -1403,6 +1403,7 @@
 
       resEmpty.classList.add('hidden');
       resBody.classList.remove('hidden');
+      if (FT.revealResult) FT.revealResult(resBody, true);
     }, outputFmt, quality);
   });
 
@@ -1410,7 +1411,33 @@
   updateDimBadge();
 })();
 
-/* === AKORDION PASFOTO: DEFAULT TERBUKA DI PC, TERTUTUP DI HP === */
+/* === TAB KONTROL KOMPAK PASFOTO (POSISI & WARNA | BACKGROUND AI | UKURAN & CETAK) === */
+(() => {
+  const tabBtns = document.querySelectorAll('#pf-ctrl-tabs .pf-ctrl-tab');
+  const panes = document.querySelectorAll('#img-sub-pasfoto .pf-ctrl-pane');
+  if (!tabBtns.length || !panes.length) return;
+
+  function activatePfTab(name) {
+    tabBtns.forEach(btn => {
+      const active = btn.dataset.pftab === name;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', active ? 'true' : 'false');
+    });
+    panes.forEach(pane => {
+      pane.classList.toggle('active', pane.dataset.pfpane === name);
+    });
+  }
+
+  tabBtns.forEach(btn => {
+    btn.addEventListener('click', () => activatePfTab(btn.dataset.pftab));
+  });
+
+  // Aktifkan tab default
+  const initActive = document.querySelector('#pf-ctrl-tabs .pf-ctrl-tab.active');
+  activatePfTab(initActive ? initActive.dataset.pftab : tabBtns[0].dataset.pftab);
+})();
+
+/* === AKORDION PASFOTO (jika masih ada details) === */
 (() => {
   const desktopMQ = window.matchMedia('(min-width: 901px)');
 
@@ -1425,17 +1452,14 @@
     });
   }
 
-  // Terapkan saat halaman pertama kali dimuat
   syncPasfotoAccordions(desktopMQ.matches);
 
-  // Ikuti perubahan jika ukuran jendela browser diubah antara PC <-> HP
   if (typeof desktopMQ.addEventListener === 'function') {
     desktopMQ.addEventListener('change', (e) => syncPasfotoAccordions(e.matches));
   } else if (typeof desktopMQ.addListener === 'function') {
     desktopMQ.addListener((e) => syncPasfotoAccordions(e.matches));
   }
 
-  // Pastikan tetap tersinkron saat berpindah sub-mode ke Pasfoto
   const submodePills = document.getElementById('img-submode-pills');
   if (submodePills) {
     submodePills.addEventListener('click', () => {
