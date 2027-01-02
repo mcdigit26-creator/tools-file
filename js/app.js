@@ -503,20 +503,17 @@ window.FileTools = window.FileTools || {};
     try {
       const ua = navigator.userAgent || '';
       const isIOSLike = /iP(hone|ad|od)/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
-      const osMatch = ua.match(/OS (\d+)_/i) || ua.match(/Version\/(\d+)\./i);
-      const iosVer = osMatch ? parseInt(osMatch[1], 10) : 99;
-      const isLegacyIOS = isIOSLike && iosVer <= 16;
 
-      // Pakai target=es2020 agar kompatibel dengan iOS 15.0–15.3 Safari
+      // Pakai isnet_quint8 (~44 MB) agar 2x lebih cepat diunduh & jauh lebih hemat RAM di PC maupun HP
       const mod = await import('https://esm.sh/@imgly/background-removal@1.5.5?target=es2020');
       const preloadFn = mod.preload || (mod.default && mod.default.preload);
 
       if (typeof preloadFn === 'function') {
         await preloadFn({
           publicPath: 'https://staticimgly.com/@imgly/background-removal-data/1.5.5/dist/',
-          model: isLegacyIOS ? 'isnet_quint8' : 'isnet_fp16',
+          model: 'isnet_quint8',
           device: 'cpu',
-          proxyToWorker: false,
+          proxyToWorker: !isIOSLike,
           progress: (key, current, total) => {
             if (total > 0) {
               const pct = Math.round((current / total) * 100);

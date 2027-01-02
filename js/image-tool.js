@@ -145,6 +145,8 @@
 
     const q = parseInt(qualitySlider.value, 10) / 100;
     canvas.toBlob((blob) => {
+      canvas.width = 0;
+      canvas.height = 0;
       if (!blob) {
         FT.toast('Format ini tidak didukung browser Anda, coba WebP atau JPG.');
         return;

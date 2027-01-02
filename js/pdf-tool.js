@@ -288,13 +288,16 @@
       const ctx = canvas.getContext('2d');
       await page.render({ canvasContext: ctx, viewport }).promise;
 
-      const jpegDataUrl = canvas.toDataURL('image/jpeg', compressQuality);
-      const jpegBytes = await fetch(jpegDataUrl).then(r => r.arrayBuffer());
+      const jpegBlob = await new Promise(res => canvas.toBlob(res, 'image/jpeg', compressQuality));
+      canvas.width = 0;
+      canvas.height = 0;
+      const jpegBytes = await jpegBlob.arrayBuffer();
       const embedded = await outDoc.embedJpg(jpegBytes);
 
       const origVp = page.getViewport({ scale: 1.0 });
       const newPage = outDoc.addPage([origVp.width, origVp.height]);
       newPage.drawImage(embedded, { x: 0, y: 0, width: origVp.width, height: origVp.height });
+      await new Promise(r => setTimeout(r, 0));
     }
 
     setProgress(95, 'Menyusun file PDF baru...');
@@ -322,9 +325,10 @@
       ctx.fillRect(0, 0, c.width, c.height);
       ctx.drawImage(decoded.source, 0, 0);
       if (typeof decoded.close === 'function') decoded.close();
-      const jpgBytes = await fetch(c.toDataURL('image/jpeg', 0.9)).then(r => r.arrayBuffer());
+      const jpgBlob = await new Promise(res => c.toBlob(res, 'image/jpeg', 0.9));
       c.width = 0;
       c.height = 0;
+      const jpgBytes = await jpgBlob.arrayBuffer();
       const img = await outDoc.embedJpg(jpgBytes);
 
       if (pageSize === 'a4') {
@@ -343,6 +347,7 @@
         const page = outDoc.addPage([img.width, img.height]);
         page.drawImage(img, { x: 0, y: 0, width: img.width, height: img.height });
       }
+      await new Promise(r => setTimeout(r, 0));
     }
 
     const pdfBytes = await outDoc.save();
@@ -371,6 +376,8 @@
       await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
 
       const blob = await new Promise(res => c.toBlob(res, pdf2ImgFmt, 0.9));
+      c.width = 0;
+      c.height = 0;
       totalImgSize += blob.size;
       const imgUrl = URL.createObjectURL(blob);
       const fname = `halaman-${i}.${ext}`;
@@ -378,8 +385,9 @@
 
       const item = document.createElement('div');
       item.className = 'gallery-item';
-      item.innerHTML = `<img src="${imgUrl}" alt="Hal ${i}" /><a href="${imgUrl}" download="${fname}">Unduh Hal ${i}</a>`;
+      item.innerHTML = `<img src="${imgUrl}" alt="Hal ${i}" loading="lazy" /><a href="${imgUrl}" download="${fname}">Unduh Hal ${i}</a>`;
       galleryEl.appendChild(item);
+      await new Promise(r => setTimeout(r, 0));
     }
 
     setProgress(95, 'Membungkus semua gambar ke ZIP...');

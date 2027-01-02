@@ -244,6 +244,10 @@
   let saturation = 0; // -100..100
   let sharpness = 0;  // 0..100
   let adjustRafId = null;
+  let dragRafId = null;
+  let adjustedCacheCanvas = null;
+  let adjustedCacheKey = '';
+  let adjustedCacheSource = null;
 
   let outputLayout = 'single'; // single | 4r | a4
   let photoCountMode = 'auto';
@@ -372,6 +376,43 @@
     return origImg;
   }
 
+  function invalidateAdjustedCache() {
+    adjustedCacheKey = '';
+    adjustedCacheSource = null;
+  }
+
+  function getAdjustedImage(img) {
+    const hasAdjust = brightness !== 0 || contrast !== 0 || saturation !== 0 || sharpness > 0;
+    if (!hasAdjust || !img) return img;
+    const key = `${brightness}|${contrast}|${saturation}|${sharpness}`;
+    if (adjustedCacheCanvas && adjustedCacheSource === img && adjustedCacheKey === key) {
+      return adjustedCacheCanvas;
+    }
+
+    const srcW = img.naturalWidth || img.width;
+    const srcH = img.naturalHeight || img.height;
+    const maxCacheSide = 1024;
+    const scale = Math.max(srcW, srcH) > maxCacheSide ? maxCacheSide / Math.max(srcW, srcH) : 1;
+    const tw = Math.max(1, Math.round(srcW * scale));
+    const th = Math.max(1, Math.round(srcH * scale));
+
+    if (!adjustedCacheCanvas) {
+      adjustedCacheCanvas = document.createElement('canvas');
+    }
+    if (adjustedCacheCanvas.width !== tw || adjustedCacheCanvas.height !== th) {
+      adjustedCacheCanvas.width = tw;
+      adjustedCacheCanvas.height = th;
+    }
+    const cCtx = adjustedCacheCanvas.getContext('2d', { willReadFrequently: true });
+    cCtx.clearRect(0, 0, tw, th);
+    cCtx.drawImage(img, 0, 0, tw, th);
+    applyImageAdjustments(cCtx, tw, th);
+
+    adjustedCacheSource = img;
+    adjustedCacheKey = key;
+    return adjustedCacheCanvas;
+  }
+
   function drawPasfotoToCanvas(ctx, w, h, showGuide) {
     ctx.clearRect(0, 0, w, h);
 
@@ -384,47 +425,25 @@
       ctx.fillRect(0, 0, w, h);
     }
 
-    const img = getActiveImage();
-    if (img) {
+    const rawImg = getActiveImage();
+    if (rawImg) {
+      const img = getAdjustedImage(rawImg);
       const baseScale = Math.max(w / img.width, h / img.height);
       const drawW = img.width * baseScale * zoom;
       const drawH = img.height * baseScale * zoom;
-      const hasAdjust = brightness !== 0 || contrast !== 0 || saturation !== 0 || sharpness > 0;
 
-      if (hasAdjust) {
-        // Render subjek di kanvas terpisah agar warna background resmi (Merah/Biru/Putih) tidak ikut berubah
-        const subjCanvas = document.createElement('canvas');
-        subjCanvas.width = w;
-        subjCanvas.height = h;
-        const sCtx = subjCanvas.getContext('2d', { willReadFrequently: true });
-        sCtx.save();
-        sCtx.translate(w / 2 + offsetX, h / 2 + offsetY);
-        if (rotateDeg !== 0) {
-          sCtx.rotate((rotateDeg * Math.PI) / 180);
-        }
-        if (isMirrored) {
-          sCtx.scale(-1, 1);
-        }
-        sCtx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
-        sCtx.restore();
-
-        applyImageAdjustments(sCtx, w, h);
-        ctx.drawImage(subjCanvas, 0, 0);
-        subjCanvas.width = 0;
-        subjCanvas.height = 0;
-      } else {
-        ctx.save();
-        ctx.translate(w / 2 + offsetX, h / 2 + offsetY);
-        if (rotateDeg !== 0) {
-          ctx.rotate((rotateDeg * Math.PI) / 180);
-        }
-        if (isMirrored) {
-          ctx.scale(-1, 1);
-        }
-        ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
-        ctx.restore();
+      ctx.save();
+      ctx.translate(w / 2 + offsetX, h / 2 + offsetY);
+      if (rotateDeg !== 0) {
+        ctx.rotate((rotateDeg * Math.PI) / 180);
       }
+      if (isMirrored) {
+        ctx.scale(-1, 1);
+      }
+      ctx.drawImage(img, -drawW / 2, -drawH / 2, drawW, drawH);
+      ctx.restore();
     }
+    const img = rawImg;
 
     // Konversi ke Hitam Putih (Grayscale) — aman di semua browser & iOS Safari
     if (colorMode === 'bw' && img) {
@@ -501,7 +520,12 @@
     const scaleY = editorCanvas.height / rect.height;
     offsetX = startOffsetX + (e.clientX - dragStartX) * scaleX;
     offsetY = startOffsetY + (e.clientY - dragStartY) * scaleY;
-    renderEditor();
+    if (!dragRafId) {
+      dragRafId = requestAnimationFrame(() => {
+        dragRafId = null;
+        renderEditor();
+      });
+    }
   });
 
   function stopDrag() { isDragging = false; }
@@ -518,6 +542,7 @@
       return;
     }
     currentFile = file;
+    invalidateAdjustedCache();
     if (rawCutoutCanvas) { rawCutoutCanvas.width = 0; rawCutoutCanvas.height = 0; rawCutoutCanvas = null; }
     cutoutImg = null;
     if (cutoutUrl) { URL.revokeObjectURL(cutoutUrl); cutoutUrl = null; }
@@ -881,14 +906,15 @@
     });
   }
 
-  function applyCutoutRefinement() {
+  function applyCutoutRefinement(skipRender = false) {
     if (!rawCutoutCanvas) return;
+    invalidateAdjustedCache();
     if (cutoutImg && cutoutImg !== rawCutoutCanvas) {
       cutoutImg.width = 0;
       cutoutImg.height = 0;
     }
     cutoutImg = refineCutoutEdges(rawCutoutCanvas, bgRefine);
-    renderEditor();
+    if (!skipRender) renderEditor();
   }
 
   function scheduleBgRefinement() {
@@ -1079,11 +1105,12 @@
         throw new Error('Fungsi removeBackground tidak ditemukan.');
       }
 
-      // Batasi resolusi agar RAM HP (terutama iOS 15/16 tanpa WASM SIMD) tetap aman
-      const maxSide = iosInfo.isIOS15 ? 512 : isLegacyIOS ? 640 : 1024;
+      // Batasi resolusi agar RAM HP (terutama iOS 15/16) aman & inferensi PC jauh lebih cepat
+      const maxSide = iosInfo.isIOS15 ? 512 : isLegacyIOS ? 640 : 768;
       const aiPrepared = await downscaleForAI(currentFile, maxSide);
       const aiInput = aiPrepared.blob;
-      const aiModel = isLegacyIOS ? 'isnet_quint8' : 'isnet_fp16';
+      const useWorker = !iosInfo.isIOS;
+      const aiModel = 'isnet_quint8';
 
       const progState = {
         files: {},
@@ -1095,23 +1122,27 @@
         ? 'Menyiapkan mode kompatibel iOS 15 (hemat RAM)...'
         : isLegacyIOS
           ? 'Menyiapkan mode hemat RAM iOS...'
-          : 'Menghubungkan ke model AI...';
+          : useWorker
+            ? 'Menyiapkan pemrosesan AI di latar belakang...'
+            : 'Menghubungkan ke model AI...';
+
+      // Beri kesempatan browser menggambar UI progress sebelum memuat WASM/Worker
+      await new Promise(r => setTimeout(r, 20));
 
       // Daftar sumber aset AI (prioritaskan staticimgly.com karena resources.json v1.5.5 aktif & 200 OK).
-      // proxyToWorker dimatikan di semua perangkat agar tidak deadlock/error WebAssembly di Android, iOS, & PC.
-      const attempts = [
-        {
-          publicPath: 'https://staticimgly.com/@imgly/background-removal-data/1.5.5/dist/',
-          model: aiModel,
-          proxyToWorker: false
-        },
-        {
-          // Fallback kedua: default publicPath bawaan library + model quint8 hemat RAM
-          publicPath: undefined,
-          model: 'isnet_quint8',
-          proxyToWorker: false
-        }
-      ];
+      // Di PC/Android jalankan di Web Worker (proxyToWorker: true) agar halaman tidak freeze/"This page isn't responding".
+      // Jika Blob Worker diblokir browser/ekstensi, otomatis fallback ke mode non-worker.
+      const primaryPath = 'https://staticimgly.com/@imgly/background-removal-data/1.5.5/dist/';
+      const attempts = useWorker
+        ? [
+            { publicPath: primaryPath, model: aiModel, proxyToWorker: true },
+            { publicPath: primaryPath, model: aiModel, proxyToWorker: false },
+            { publicPath: undefined, model: 'isnet_quint8', proxyToWorker: false }
+          ]
+        : [
+            { publicPath: primaryPath, model: aiModel, proxyToWorker: false },
+            { publicPath: undefined, model: 'isnet_quint8', proxyToWorker: false }
+          ];
 
       let blob = null;
       let lastErr = null;
@@ -1135,9 +1166,13 @@
         try {
           if (idx > 0) {
             lastProgressAt = Date.now();
-            aiProgText.textContent = `Mencoba ulang sumber AI (${idx + 1}/${attempts.length})...`;
-            // Hindari double-load RAM di iOS 15/16 saat mencoba ulang
-            if (!isLegacyIOS && typeof mod.preload === 'function') {
+            const sameSource = attempts[idx - 1].publicPath === opt.publicPath;
+            aiProgText.textContent = sameSource
+              ? `Mencoba ulang mode kompatibel (${idx + 1}/${attempts.length})...`
+              : `Mencoba ulang sumber AI (${idx + 1}/${attempts.length})...`;
+            await new Promise(r => setTimeout(r, 20));
+            // Hindari double-load RAM di iOS 15/16 atau saat mencoba ulang CDN yang sama (hanya ganti mode worker)
+            if (!sameSource && !isLegacyIOS && typeof mod.preload === 'function') {
               try {
                 await mod.preload(cfg);
               } catch (_) {}
@@ -1152,7 +1187,7 @@
         } catch (err) {
           lastErr = err;
           const msg = String((err && err.message) || err || '');
-          const retryable = /WebAssembly is not initialized|publicPath|create session|fetch|network|timeout|memory|wasm|convertToBlob/i.test(msg);
+          const retryable = /WebAssembly is not initialized|publicPath|create session|fetch|network|timeout|memory|wasm|convertToBlob|worker|security/i.test(msg);
           if (!retryable && idx === attempts.length - 1) {
             throw err;
           }
@@ -1212,8 +1247,8 @@
         cutoutUrl = null;
       }
 
-      // Terapkan pengaturan Kekuatan Hapus, Proteksi Badan, dan Kehalusan Tepi saat ini
-      applyCutoutRefinement();
+      // Terapkan pengaturan Kekuatan Hapus, Proteksi Badan, dan Kehalusan Tepi saat ini (tanpa render ganda)
+      applyCutoutRefinement(true);
 
       // Jika warna masih 'original', otomatis pilih Merah agar perubahan langsung terlihat
       if (bgColor === 'original') {
