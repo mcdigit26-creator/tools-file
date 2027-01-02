@@ -191,14 +191,16 @@
     'a4': { label: 'Kertas A4 (21.0 × 29.7 cm)', wCm: 21.0, hCm: 29.7, marginMm: 10 }
   };
 
-  // Deteksi iOS lama (iOS 15 / 16) yang punya batas RAM WebKit ketat
-  const isLegacyIOS = (() => {
+  // Deteksi iOS / iPadOS lawas (iOS 15 / 16) yang punya batas RAM WebKit ketat & tanpa WASM SIMD
+  const iosInfo = (() => {
     const ua = navigator.userAgent || '';
-    const isIOS = /iP(hone|ad|od)/i.test(ua);
-    const m = ua.match(/OS (\d+)_/);
+    const isIOS = /iP(hone|ad|od)/i.test(ua) ||
+      (navigator.platform === 'MacIntel' && (navigator.maxTouchPoints || 0) > 1);
+    const m = ua.match(/OS (\d+)_/i) || ua.match(/Version\/(\d+)\./i);
     const ver = m ? parseInt(m[1], 10) : 99;
-    return isIOS && ver <= 16;
+    return { isIOS, ver, isLegacy: isIOS && ver <= 16, isIOS15: isIOS && ver <= 15 };
   })();
+  const isLegacyIOS = iosInfo.isLegacy;
 
   // State
   let currentFile = null;
@@ -759,8 +761,18 @@
   // Dynamic ONNX / @imgly/background-removal loader
   async function loadImgly() {
     if (imglyModule) return imglyModule;
+    if (typeof Object.hasOwn !== 'function') {
+      Object.defineProperty(Object, 'hasOwn', {
+        value: function (obj, prop) {
+          if (obj == null) throw new TypeError('Cannot convert undefined or null to object');
+          return Object.prototype.hasOwnProperty.call(Object(obj), prop);
+        },
+        configurable: true,
+        writable: true
+      });
+    }
     const urls = [
-      'https://esm.sh/@imgly/background-removal@1.5.5',
+      'https://esm.sh/@imgly/background-removal@1.5.5?target=es2020',
       'https://cdn.jsdelivr.net/npm/@imgly/background-removal@1.5.5/+esm'
     ];
     let lastErr = null;
@@ -930,7 +942,7 @@
   }
   syncBgRefineUI();
 
-  // Perkecil dimensi foto sementara sebelum diproses AI agar RAM iPhone tidak jebol
+  // Perkecil & konversi input ke raw RGBA8 agar melewati createImageBitmap(blob) yang rawan error di iOS 15 Safari
   async function downscaleForAI(file, maxSide = 1024) {
     return new Promise((resolve) => {
       const url = URL.createObjectURL(file);
@@ -938,32 +950,35 @@
       img.onload = () => {
         const w = img.naturalWidth || img.width;
         const h = img.naturalHeight || img.height;
-        if (Math.max(w, h) <= maxSide) {
-          URL.revokeObjectURL(url);
-          resolve(file);
-          return;
-        }
-        const scale = maxSide / Math.max(w, h);
-        const tw = Math.round(w * scale);
-        const th = Math.round(h * scale);
+        const scale = Math.max(w, h) > maxSide ? maxSide / Math.max(w, h) : 1;
+        const tw = Math.max(1, Math.round(w * scale));
+        const th = Math.max(1, Math.round(h * scale));
         const c = document.createElement('canvas');
         c.width = tw;
         c.height = th;
-        const ctx = c.getContext('2d');
-        ctx.fillStyle = '#ffffff';
-        ctx.fillRect(0, 0, tw, th);
-        ctx.drawImage(img, 0, 0, tw, th);
-        c.toBlob((blob) => {
-          // Bersihkan memori kanvas langsung
+        try {
+          const ctx = c.getContext('2d', { willReadFrequently: true });
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(0, 0, tw, th);
+          ctx.drawImage(img, 0, 0, tw, th);
+          const rgba = ctx.getImageData(0, 0, tw, th).data;
+          const rawBlob = new Blob([rgba], { type: `image/x-rgba8;width=${tw};height=${th}` });
           c.width = 0;
           c.height = 0;
           URL.revokeObjectURL(url);
-          resolve(blob || file);
-        }, 'image/jpeg', 0.9);
+          resolve({ blob: rawBlob, width: tw, height: th });
+        } catch (_) {
+          c.toBlob((blob) => {
+            c.width = 0;
+            c.height = 0;
+            URL.revokeObjectURL(url);
+            resolve({ blob: blob || file, width: tw, height: th });
+          }, 'image/jpeg', 0.9);
+        }
       };
       img.onerror = () => {
         URL.revokeObjectURL(url);
-        resolve(file);
+        resolve({ blob: file, width: 0, height: 0 });
       };
       img.src = url;
     });
@@ -1064,9 +1079,10 @@
         throw new Error('Fungsi removeBackground tidak ditemukan.');
       }
 
-      // Batasi resolusi agar RAM HP (terutama iOS 15/16) tetap aman
-      const maxSide = isLegacyIOS ? 640 : 1024;
-      const aiInput = await downscaleForAI(currentFile, maxSide);
+      // Batasi resolusi agar RAM HP (terutama iOS 15/16 tanpa WASM SIMD) tetap aman
+      const maxSide = iosInfo.isIOS15 ? 512 : isLegacyIOS ? 640 : 1024;
+      const aiPrepared = await downscaleForAI(currentFile, maxSide);
+      const aiInput = aiPrepared.blob;
       const aiModel = isLegacyIOS ? 'isnet_quint8' : 'isnet_fp16';
 
       const progState = {
@@ -1075,9 +1091,11 @@
       };
       let lastProgressAt = Date.now();
 
-      aiProgText.textContent = isLegacyIOS
-        ? 'Menyiapkan mode hemat RAM iOS...'
-        : 'Menghubungkan ke model AI...';
+      aiProgText.textContent = iosInfo.isIOS15
+        ? 'Menyiapkan mode kompatibel iOS 15 (hemat RAM)...'
+        : isLegacyIOS
+          ? 'Menyiapkan mode hemat RAM iOS...'
+          : 'Menghubungkan ke model AI...';
 
       // Daftar sumber aset AI (prioritaskan staticimgly.com karena resources.json v1.5.5 aktif & 200 OK).
       // proxyToWorker dimatikan di semua perangkat agar tidak deadlock/error WebAssembly di Android, iOS, & PC.
@@ -1092,11 +1110,6 @@
           publicPath: undefined,
           model: 'isnet_quint8',
           proxyToWorker: false
-        },
-        {
-          publicPath: 'https://cdn.jsdelivr.net/npm/@imgly/background-removal-data@1.5.5/dist/',
-          model: aiModel,
-          proxyToWorker: false
         }
       ];
 
@@ -1108,7 +1121,8 @@
           model: opt.model,
           device: 'cpu',
           proxyToWorker: opt.proxyToWorker,
-          output: { format: 'image/png', quality: isLegacyIOS ? 0.85 : 0.92 },
+          // PENTING: pakai image/x-rgba8 agar melewati bug P.convertToBlob() pada @imgly v1.5.5 di iOS 15 & 16.0–16.3
+          output: { format: 'image/x-rgba8' },
           progress: (key, current, total) => {
             lastProgressAt = Date.now();
             updateAiProgressUI(key, current, total, progState);
@@ -1122,7 +1136,8 @@
           if (idx > 0) {
             lastProgressAt = Date.now();
             aiProgText.textContent = `Mencoba ulang sumber AI (${idx + 1}/${attempts.length})...`;
-            if (typeof mod.preload === 'function') {
+            // Hindari double-load RAM di iOS 15/16 saat mencoba ulang
+            if (!isLegacyIOS && typeof mod.preload === 'function') {
               try {
                 await mod.preload(cfg);
               } catch (_) {}
@@ -1130,14 +1145,14 @@
           }
           const bgTask = removeBackground(aiInput, cfg);
           blob = await runWithStallGuard(bgTask, () => lastProgressAt, {
-            stallMs: isLegacyIOS ? 60000 : 45000,
-            totalMs: isLegacyIOS ? 210000 : 150000
+            stallMs: iosInfo.isIOS15 ? 90000 : isLegacyIOS ? 60000 : 45000,
+            totalMs: iosInfo.isIOS15 ? 240000 : isLegacyIOS ? 210000 : 150000
           });
           if (blob) break;
         } catch (err) {
           lastErr = err;
           const msg = String((err && err.message) || err || '');
-          const retryable = /WebAssembly is not initialized|publicPath|create session|fetch|network|timeout|memory|wasm/i.test(msg);
+          const retryable = /WebAssembly is not initialized|publicPath|create session|fetch|network|timeout|memory|wasm|convertToBlob/i.test(msg);
           if (!retryable && idx === attempts.length - 1) {
             throw err;
           }
@@ -1146,35 +1161,56 @@
       }
 
       if (!blob) {
-        throw lastErr || new Error('Semua sumber model AI gagal diinisialisasi. Periksa koneksi internet dan izin CSP.');
+        throw lastErr || new Error('Semua sumber model AI gagal diinisialisasi. Periksa koneksi internet.');
       }
 
       aiProgFill.style.width = '99%';
       aiProgText.textContent = 'Merapikan tepi rambut & hasil...';
-
-      if (cutoutUrl) URL.revokeObjectURL(cutoutUrl);
-      cutoutUrl = URL.createObjectURL(blob);
-
-      const rawCutout = await new Promise((resolve, reject) => {
-        const img = new Image();
-        img.onload = () => resolve(img);
-        img.onerror = reject;
-        img.src = cutoutUrl;
-      });
 
       // Simpan cutout mentah AI sekali agar slider Kekuatan/Proteksi/Kehalusan bekerja real-time tanpa ulangi AI
       if (rawCutoutCanvas) {
         rawCutoutCanvas.width = 0;
         rawCutoutCanvas.height = 0;
       }
-      rawCutoutCanvas = document.createElement('canvas');
-      rawCutoutCanvas.width = rawCutout.naturalWidth || rawCutout.width;
-      rawCutoutCanvas.height = rawCutout.naturalHeight || rawCutout.height;
-      rawCutoutCanvas.getContext('2d').drawImage(rawCutout, 0, 0);
 
-      // Bebaskan URL sementara setelah gambar selesai disalin ke kanvas cutout mentah
-      URL.revokeObjectURL(cutoutUrl);
-      cutoutUrl = null;
+      const blobType = String(blob.type || '').toLowerCase();
+      const isRgba8 = blobType.startsWith('image/x-rgba8');
+
+      if (isRgba8) {
+        const buf = await blob.arrayBuffer();
+        const bytes = new Uint8ClampedArray(buf);
+        const wm = blobType.match(/width\s*=\s*(\d+)/);
+        const hm = blobType.match(/height\s*=\s*(\d+)/);
+        let outW = wm ? parseInt(wm[1], 10) : 0;
+        let outH = hm ? parseInt(hm[1], 10) : 0;
+        if ((!outW || !outH) && aiPrepared.width && aiPrepared.height && bytes.length === aiPrepared.width * aiPrepared.height * 4) {
+          outW = aiPrepared.width;
+          outH = aiPrepared.height;
+        }
+        if (!outW || !outH || bytes.length !== outW * outH * 4) {
+          throw new Error('Format output AI tidak sesuai (dimensi RGBA tidak valid).');
+        }
+        rawCutoutCanvas = document.createElement('canvas');
+        rawCutoutCanvas.width = outW;
+        rawCutoutCanvas.height = outH;
+        const rCtx = rawCutoutCanvas.getContext('2d', { willReadFrequently: true });
+        rCtx.putImageData(new ImageData(bytes, outW, outH), 0, 0);
+      } else {
+        if (cutoutUrl) URL.revokeObjectURL(cutoutUrl);
+        cutoutUrl = URL.createObjectURL(blob);
+        const rawCutout = await new Promise((resolve, reject) => {
+          const img = new Image();
+          img.onload = () => resolve(img);
+          img.onerror = reject;
+          img.src = cutoutUrl;
+        });
+        rawCutoutCanvas = document.createElement('canvas');
+        rawCutoutCanvas.width = rawCutout.naturalWidth || rawCutout.width;
+        rawCutoutCanvas.height = rawCutout.naturalHeight || rawCutout.height;
+        rawCutoutCanvas.getContext('2d').drawImage(rawCutout, 0, 0);
+        URL.revokeObjectURL(cutoutUrl);
+        cutoutUrl = null;
+      }
 
       // Terapkan pengaturan Kekuatan Hapus, Proteksi Badan, dan Kehalusan Tepi saat ini
       applyCutoutRefinement();
@@ -1194,7 +1230,17 @@
       FT.toast('Background berhasil dihapus!');
     } catch (err) {
       console.error('AI BG Removal Error:', err);
-      const msg = (err && err.message) ? err.message : 'Coba ulangi atau cek koneksi internet.';
+      const rawMsg = (err && err.message) ? String(err.message) : '';
+      let msg = rawMsg || 'Coba ulangi atau cek koneksi internet.';
+      if (/memory|out of bounds|aborted|allocation/i.test(rawMsg)) {
+        msg = isLegacyIOS
+          ? 'Memori Safari iOS penuh saat menjalankan AI. Tutup tab lain, muat ulang halaman, lalu coba lagi.'
+          : 'Memori browser penuh saat menjalankan AI. Tutup tab lain atau gunakan foto lebih kecil.';
+      } else if (/hasOwn/i.test(rawMsg)) {
+        msg = 'Browser iOS terlalu lawas untuk modul AI ini. Coba muat ulang halaman atau perbarui iOS.';
+      } else if (/convertToBlob/i.test(rawMsg)) {
+        msg = 'Browser tidak mendukung ekspor canvas AI. Coba muat ulang halaman agar versi terbaru aktif.';
+      }
       if (!cutoutImg && bgColor !== 'original') {
         bgColor = 'original';
         bgPills.forEach(x => x.classList.remove('active'));

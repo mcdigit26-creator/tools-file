@@ -1,4 +1,18 @@
 // Core App: Service Worker, PWA Install, Dark Mode, Tabs, Utilities
+// Polyfill Object.hasOwn untuk iOS 15.0–15.3 Safari (dipakai oleh onnxruntime-web@1.18.0)
+if (typeof Object.hasOwn !== 'function') {
+  Object.defineProperty(Object, 'hasOwn', {
+    value: function (obj, prop) {
+      if (obj == null) {
+        throw new TypeError('Cannot convert undefined or null to object');
+      }
+      return Object.prototype.hasOwnProperty.call(Object(obj), prop);
+    },
+    configurable: true,
+    writable: true
+  });
+}
+
 window.FileTools = window.FileTools || {};
 
 (function () {
@@ -463,13 +477,22 @@ window.FileTools = window.FileTools || {};
     progStatus.textContent = 'Mengunduh modul AI...';
 
     try {
-      // Sesuaikan URL impor ini jika di js/pasfoto-tool.js memakai versi/CDN berbeda
-      const mod = await import('https://esm.sh/@imgly/background-removal@1.5.5');
+      const ua = navigator.userAgent || '';
+      const isIOSLike = /iP(hone|ad|od)/i.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+      const osMatch = ua.match(/OS (\d+)_/i) || ua.match(/Version\/(\d+)\./i);
+      const iosVer = osMatch ? parseInt(osMatch[1], 10) : 99;
+      const isLegacyIOS = isIOSLike && iosVer <= 16;
+
+      // Pakai target=es2020 agar kompatibel dengan iOS 15.0–15.3 Safari
+      const mod = await import('https://esm.sh/@imgly/background-removal@1.5.5?target=es2020');
       const preloadFn = mod.preload || (mod.default && mod.default.preload);
 
       if (typeof preloadFn === 'function') {
         await preloadFn({
           publicPath: 'https://staticimgly.com/@imgly/background-removal-data/1.5.5/dist/',
+          model: isLegacyIOS ? 'isnet_quint8' : 'isnet_fp16',
+          device: 'cpu',
+          proxyToWorker: false,
           progress: (key, current, total) => {
             if (total > 0) {
               const pct = Math.round((current / total) * 100);

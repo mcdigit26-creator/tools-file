@@ -1,4 +1,4 @@
-const CACHE_NAME = 'convertools7-v67';
+const CACHE_NAME = 'convertools7-v68';
 const LOCAL_ASSETS = [
   './',
   './index.html',
@@ -26,6 +26,8 @@ const CDN_ORIGINS = [
   'https://esm.sh',
   'https://staticimgly.com'
 ];
+
+const MAX_SW_CACHE_BYTES = 10 * 1024 * 1024; // 10 MB: hindari klon model AI 44-88 MB di RAM/kuota iOS 15
 
 self.addEventListener('install', event => {
   self.skipWaiting();
@@ -64,12 +66,22 @@ self.addEventListener('fetch', event => {
 
   if (!isSameOrigin && !isAllowedCdn) return;
 
+  // Jangan gandakan file model AI besar (44–88 MB) di cache SW karena memicu OOM/QuotaExceededError di iOS 15
+  if (url.origin === 'https://staticimgly.com' && url.pathname.includes('/models/')) {
+    return;
+  }
+
   event.respondWith(
     caches.match(req).then(cached => {
       const fetchPromise = fetch(req).then(networkRes => {
         if (networkRes && (networkRes.status === 200 || networkRes.type === 'opaque')) {
-          const clone = networkRes.clone();
-          caches.open(CACHE_NAME).then(cache => cache.put(req, clone));
+          const contentLen = parseInt(networkRes.headers.get('content-length') || '0', 10);
+          if (!contentLen || contentLen <= MAX_SW_CACHE_BYTES) {
+            const clone = networkRes.clone();
+            caches.open(CACHE_NAME)
+              .then(cache => cache.put(req, clone))
+              .catch(() => {});
+          }
         }
         return networkRes;
       }).catch(() => cached);
